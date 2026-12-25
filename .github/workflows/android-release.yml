@@ -22,7 +22,8 @@ jobs:
       - name: Setup Flutter
         uses: flutter-actions/setup-flutter@v2
         with:
-          flutter-version: '3.22.0'
+          version: '3.22.0'
+          channel: 'stable'
 
       - name: Get Flutter packages
         run: flutter pub get
