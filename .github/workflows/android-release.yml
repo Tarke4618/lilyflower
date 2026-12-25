@@ -24,14 +24,14 @@ jobs:
           ANDROID_HOME: ${{ github.workspace }}/android-sdk
           ANDROID_SDK_ROOT: ${{ github.workspace }}/android-sdk
         run: |
-          mkdir -p $ANDROID_SDK_ROOT/cmdline-tools
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O cmdline-tools.zip
-          unzip -q cmdline-tools.zip -d $ANDROID_SDK_ROOT/cmdline-tools
-          mkdir -p $ANDROID_SDK_ROOT/cmdline-tools/latest
-          mv $ANDROID_SDK_ROOT/cmdline-tools/linux/* $ANDROID_SDK_ROOT/cmdline-tools/latest/
-          rm -rf $ANDROID_SDK_ROOT/cmdline-tools/linux cmdline-tools.zip
-          yes | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-          echo "y" | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --licenses
+          mkdir -p $ANDROID_SDK_ROOT
+          curl -sL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o cmdline-tools.zip
+          unzip -o cmdline-tools.zip -d $ANDROID_SDK_ROOT
+          cd $ANDROID_SDK_ROOT/cmdline-tools/linux/bin
+          yes | ./sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          echo "y" | ./sdkmanager --licenses
+          echo "y" | ./sdkmanager --licenses 'android-googletv-license' || true
+          echo "y" | ./sdkmanager --licenses 'mips-android-sysimage-license' || true
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
