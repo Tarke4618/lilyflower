@@ -20,23 +20,12 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        env:
-          ANDROID_HOME: ${{ github.workspace }}/android-sdk
-          ANDROID_SDK_ROOT: ${{ github.workspace }}/android-sdk
-        run: |
-          mkdir -p $ANDROID_SDK_ROOT/cmdline-tools/latest
-          curl -sL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o cmdline-tools.zip
-          unzip -o cmdline-tools.zip -d $ANDROID_SDK_ROOT/cmdline-tools-temp
-          # Extract to latest folder for new SDK tools structure
-          mkdir -p $ANDROID_SDK_ROOT/cmdline-tools/latest/bin
-          mkdir -p $ANDROID_SDK_ROOT/cmdline-tools/latest/lib
-          mv $ANDROID_SDK_ROOT/cmdline-tools-temp/cmdline-tools/bin/* $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/
-          mv $ANDROID_SDK_ROOT/cmdline-tools-temp/cmdline-tools/lib/* $ANDROID_SDK_ROOT/cmdline-tools/latest/lib/
-          mv $ANDROID_SDK_ROOT/cmdline-tools-temp/cmdline-tools/source.properties $ANDROID_SDK_ROOT/cmdline-tools/latest/ 2>/dev/null || true
-          rm -rf $ANDROID_SDK_ROOT/cmdline-tools-temp cmdline-tools.zip
-          # Install SDK packages and accept licenses automatically
-          yes | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-          echo "y" | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --licenses
+        uses: gradle/actions/setup-android-sdk@v1
+        with:
+          api-level: 34
+          build-tools: 34.0.0
+          ndk: true
+          cmake: true
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
