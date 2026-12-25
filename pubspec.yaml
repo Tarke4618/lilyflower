@@ -18,7 +18,7 @@ dependencies:
   shared_preferences: ^2.2.2
 
   # Platform
-  path_provider: ^2.1.7
+  path_provider: ^2.1.5
 
 dev_dependencies:
   flutter_test:
