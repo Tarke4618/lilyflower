@@ -20,7 +20,7 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: gradle/actions/setup-android-sdk@v1
+        uses: reactivecircuits/android-setup-action@v3
         with:
           api-level: 34
           build-tools: 34.0.0
