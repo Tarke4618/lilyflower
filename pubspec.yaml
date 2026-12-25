@@ -1,7 +1,7 @@
 name: lilyflower
 description: "Lilyflower Gallery - AI-powered semantic search media gallery for Android & Linux."
 publish_to: 'none'
-version: 0.3.0
+version: 0.3.0+1
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
