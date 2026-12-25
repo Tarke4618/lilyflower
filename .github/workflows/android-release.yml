@@ -20,9 +20,11 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          api-level: 34
+        run: |
+          yes | sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          echo "y" | sdkmanager --licenses
+        env:
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
