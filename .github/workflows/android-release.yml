@@ -58,7 +58,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: Lilyflower ${{ github.ref_name }}
-         _body: |
+         body: |
             ## 📱 Lilyflower v${{ github.ref_name }}
 
             A cross-platform gallery app with:
