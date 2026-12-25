@@ -9,45 +9,28 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: .
-
     steps:
-      - name: Checkout Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.22.0'
-          channel: 'stable'
-
-      - name: Checkout Repository
+      - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Set up JDK
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        run: |
-          sudo mkdir -p $ANDROID_SDK_ROOT
-          sudo chown -R $USER:$USER $ANDROID_SDK_ROOT
-        env:
-          ANDROID_SDK_ROOT: ~/android-sdk
-
-      - name: Install Android SDK
-        uses: eskatos/gradle-action@v2
+      - name: Setup Flutter
+        uses: flutter-actions/setup-flutter@v2
         with:
-          gradle-version: '8.12'
+          flutter-version: '3.22.0'
 
-      - name: Get Flutter dependencies
+      - name: Get Flutter packages
         run: flutter pub get
 
-      - name: Build APK (release)
+      - name: Build APK
         run: flutter build apk --release
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: apk-release
@@ -58,7 +41,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: Lilyflower ${{ github.ref_name }}
-         body: |
+          body: |
             ## 📱 Lilyflower v${{ github.ref_name }}
 
             A cross-platform gallery app with:
