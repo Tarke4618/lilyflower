@@ -36,7 +36,7 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
-
-    flutter {
-        source = "../.."
 }
+
+flutter {
+    source = "../.."
