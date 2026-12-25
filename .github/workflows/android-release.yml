@@ -20,16 +20,26 @@ jobs:
           flutter-version: '3.22.0'
           channel: 'stable'
 
-      - name: Checkout Repo
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v2
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
-          api-level: 34
+          distribution: 'temurin'
+          java-version: '17'
 
-      - name: Accept Android Licenses
-        run: yes | $ANDROID_HOME/tools/bin/sdkmanager --licenses
+      - name: Setup Android SDK
+        run: |
+          sudo mkdir -p $ANDROID_SDK_ROOT
+          sudo chown -R $USER:$USER $ANDROID_SDK_ROOT
+        env:
+          ANDROID_SDK_ROOT: ~/android-sdk
+
+      - name: Install Android SDK
+        uses: eskatos/gradle-action@v2
+        with:
+          gradle-version: '8.12'
 
       - name: Get Flutter dependencies
         run: flutter pub get
@@ -37,16 +47,18 @@ jobs:
       - name: Build APK (release)
         run: flutter build apk --release
 
-      - name: Get APK file path
-        id: apk_path
-        run: echo "path=$(ls -1 build/app/outputs/flutter-apk/release/*.apk)" >> $GITHUB_OUTPUT
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-release
+          path: build/app/outputs/flutter-apk/release/*.apk
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: Lilyflower ${{ github.ref_name }}
-          body: |
+         _body: |
             ## 📱 Lilyflower v${{ github.ref_name }}
 
             A cross-platform gallery app with:
@@ -56,9 +68,9 @@ jobs:
             - On-device metadata details
 
             ### 📦 Artifacts
-            - **APK (Release)**: `build/app/outputs/flutter-apk/release/app-release.apk`
+            - **APK (Release)**: `app-release.apk`
 
             🔐 Installed on-device, no uploads.
-          files: ${{ steps.apk_path.outputs.path }}
+          files: build/app/outputs/flutter-apk/release/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
