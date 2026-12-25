@@ -1,0 +1,62 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - name: Checkout Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.0'
+          channel: 'stable'
+
+      - name: Checkout Repo
+        uses: actions/checkout@v4
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          api-level: 34
+          build-tools: 34.0.0
+
+      - name: Get Flutter dependencies
+        run: flutter pub get
+
+      - name: Build APK (release)
+        run: flutter build apk --release
+
+      - name: Get APK file path
+        id: apk_path
+        run: echo "path=$(ls -1 build/app/outputs/flutter-apk/release/*.apk)" >> $GITHUB_OUTPUT
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Lilyflower ${{ github.ref_name }}
+          body: |
+            ## 📱 Lilyflower v${{ github.ref_name }}
+
+            A cross-platform gallery app with:
+            - Separate Photos & Videos sections
+            - AI-powered semantic search (future)
+            - Red/White and Charcoal/Dark themes
+            - On-device metadata details
+
+            ### 📦 Artifacts
+            - **APK (Release)**: `build/app/outputs/flutter-apk/release/app-release.apk`
+
+            🔐 Installed on-device, no uploads.
+          files: ${{ steps.apk_path.outputs.path }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
