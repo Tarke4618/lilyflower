@@ -1,6 +1,7 @@
 """End-to-end test of the optimized APK on a fresh disposable Android 15 emulator."""
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -21,6 +22,21 @@ def shell(*args):
 def capture(name):
     with (OUT / f"{name}.png").open("wb") as dest:
         subprocess.run(["adb", "exec-out", "screencap", "-p"], check=True, stdout=dest, timeout=20)
+
+
+def video_pixels():
+    # Sample only the 16:9 picture, excluding controls and system bars. The
+    # Android 15 emulator returns RGBA_8888 with a 16-byte screencap header.
+    raw = subprocess.check_output(["adb", "exec-out", "screencap"], timeout=30)
+    width, height, fmt = struct.unpack_from("<III", raw)
+    assert fmt in (1, 2) and len(raw) == 16 + width * height * 4
+    values = []
+    for y in range(height * 42 // 100, height * 58 // 100, 20):
+        for x in range(width // 10, width * 9 // 10, 20):
+            offset = 16 + (y * width + x) * 4
+            values.extend(raw[offset:offset + 3])
+    assert sum(values) / len(values) > 15, "Video content appears black"
+    return values
 
 
 def find(label, timeout=30):
@@ -94,7 +110,10 @@ def smoke(apk):
     capture("search")
     tap("A dog in a blanket")
     find("Results")
+    capture("results")
     tap("photo_1025.jpg")
+    find("Favorite")
+    capture("viewer")
     tap("Details")
     find("Sample date")
     capture("details")
@@ -124,8 +143,14 @@ def smoke(apk):
     tap("Close search")
     tap("Videos")
     tap("VID_0004.mp4")
-    find("Details")
+    find("Play video")
     capture("player")
+    first = video_pixels()
+    tap("Play video")
+    find("Replay video", timeout=35)
+    capture("ended")
+    last = video_pixels()
+    assert sum(abs(a - b) for a, b in zip(first, last)) / len(first) > 1, "Video frame did not change"
     tap("Details")
     find("Duration")
     find("0:05")

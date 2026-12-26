@@ -16,8 +16,11 @@ android {
         versionCode = providers.gradleProperty("lilyflowerCode").get().toInt()
         versionName = project.version.toString()
         ndk {
-            abiFilters += providers.environmentVariable("LILY_ABIS")
-                .getOrElse("arm64-v8a armeabi-v7a x86_64").split(" ")
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            providers.environmentVariable("LILY_ABIS").orNull?.takeIf { it.isNotBlank() }?.let {
+                abiFilters.retainAll(it.trim().split(Regex("\\s+")).toSet())
+                require(abiFilters.isNotEmpty()) { "LILY_ABIS must include a supported Android ABI" }
+            }
         }
     }
     sourceSets.getByName("main") {

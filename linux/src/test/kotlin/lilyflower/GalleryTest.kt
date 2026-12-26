@@ -88,4 +88,43 @@ class GalleryTest {
         }
         Unit
     }
+
+    @Test fun rescanningClosesRemovedItemsAndKeepsOnlyAccessibleSelections() = runBlocking {
+        val tmp = Files.createTempDirectory("lilyflower-rescan").toFile()
+        try {
+            val root = File(tmp, "Camera").apply { mkdir() }
+            val platform = LinuxPlatform(root, File(tmp, "settings"))
+            val source = platform.sampleFile("photo_106.jpg")
+            val removed = source.copyTo(File(root, "one.jpg"))
+            val kept = source.copyTo(File(root, "two.jpg"))
+            val gallery = Gallery(platform, Access.Full, Preferences(platform))
+            gallery.load()
+            val both = gallery.items.orEmpty()
+            assertEquals(2, both.size)
+            val original = both.single { it.name == removed.name }
+            gallery.visit(Browser(Section.Albums, original.folder))
+            gallery.selected = both.map { it.uri }.toSet()
+            gallery.toggleFavorites(gallery.selected)
+            gallery.viewer = Viewer(both, both.indexOf(original))
+            gallery.detail = original
+            gallery.panel = Panel.Details
+            assertTrue(removed.delete())
+            gallery.load()
+            assertNull(gallery.viewer)
+            assertNull(gallery.detail)
+            assertNull(gallery.panel)
+            assertEquals(setOf(kept.toURI().toASCIIString()), gallery.selected)
+            val reopened = Gallery(platform, Access.Full, Preferences(platform))
+            reopened.load()
+            val favorites = results(reopened.items.orEmpty(), Browser(Section.Favorites), Order.Recent, reopened.favorites)
+            assertEquals(kept.name, favorites.single().name)
+            assertTrue(kept.delete())
+            gallery.load()
+            assertEquals(Browser(Section.Albums), gallery.state)
+            assertTrue(gallery.selected.isEmpty())
+            assertTrue(gallery.items.orEmpty().isEmpty())
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
 }

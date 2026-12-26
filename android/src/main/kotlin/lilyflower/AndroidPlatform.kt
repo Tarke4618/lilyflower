@@ -12,34 +12,19 @@ import android.net.Uri
 import android.os.Build
 import android.util.Size
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.edit
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.exifinterface.media.ExifInterface
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
 import io.github.tarke4618.lilyflower.BuildConfig
 import io.github.tarke4618.lilyflower.R
 import java.io.File
@@ -232,37 +217,5 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
     }
 
     @Composable
-    override fun Video(item: Media, modifier: Modifier) {
-        var failed by remember(item) { mutableStateOf(false) }
-        val player = remember(item) {
-            ExoPlayer.Builder(activity).build().apply {
-                addListener(object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) { failed = true }
-                })
-                setMediaItem(MediaItem.fromUri(item.uri))
-                prepare()
-            }
-        }
-        DisposableEffect(player) {
-            val stop = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_PAUSE) player.pause()
-            }
-            activity.lifecycle.addObserver(stop)
-            onDispose {
-                activity.lifecycle.removeObserver(stop)
-                player.release()
-            }
-        }
-        if (failed) {
-            Box(modifier.background(Color.Black).padding(28.dp), contentAlignment = Alignment.Center) {
-                Text("This video couldn’t be played. Check the file or its format.", color = Color.White)
-            }
-        } else {
-            AndroidView(
-                factory = { PlayerView(it) },
-                update = { it.player = player },
-                modifier = modifier,
-            )
-        }
-    }
+    override fun Video(item: Media, modifier: Modifier) = VideoPlayer(activity, item, modifier)
 }

@@ -396,7 +396,11 @@ fun Thumbnail(app: Gallery, item: Media) {
         complete = true
     }
     Box(Modifier.fillMaxSize().background(ink.surfaceContainer), Alignment.Center) {
-        bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        bitmap?.let {
+            // The boat is at the left edge in this bundled landscape photograph.
+            val focus = if (item.sample && item.name == "photo_124.jpg") Alignment.CenterStart else Alignment.Center
+            Image(it, null, Modifier.fillMaxSize(), alignment = focus, contentScale = ContentScale.Crop)
+        }
             ?: if (complete) Icon(Lucide.ImageOff, "Preview unavailable", tint = ink.outline) else Unit
     }
 }

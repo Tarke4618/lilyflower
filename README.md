@@ -4,11 +4,17 @@ An offline photo and video gallery for **Android** and **Linux**. Search by desc
 
 [Download the Android APK](https://github.com/Tarke4618/lilyflower/releases/download/v1.0/lilyflower-1.0.apk) · [Download for Linux x86-64](https://github.com/Tarke4618/lilyflower/releases/download/v1.0/lilyflower-1.0-linux-x86_64.tar.gz) · [Release notes and checksums](https://github.com/Tarke4618/lilyflower/releases/tag/v1.0)
 
+<p align="center">
+  <img width="30%" alt="Lilyflower welcome screen on Android" src="docs/screenshots/welcome.webp">
+  <img width="30%" alt="Search by description, color, and media type on Android" src="docs/screenshots/search.webp">
+  <img width="30%" alt="Sample photo with its date, time, and file details on Android" src="docs/screenshots/details.webp">
+</p>
+
 ## Start here
 
 **Android 7.0 or later** · Install the signed APK. Select **Open my gallery**, then choose how much access to grant. On Android 14 and later you can share selected items and change that selection with **Manage**. Version 1.0 has a new package name, `io.github.tarke4618.lilyflower`, and installs alongside the old preview.
 
-**Linux x86-64** · Install a desktop Java runtime (17 or later), FFmpeg with `ffprobe`, and a video player. Extract the archive, keep its directories together, and launch `bin/lilyflower`. Choose a folder, or pass a directory as the first command-line argument. The scanner skips hidden files and symbolic links. Use **Refresh** after changing files.
+**Linux x86-64** · Use a desktop with glibc 2.34 or later, a desktop Java runtime (17 or later), FFmpeg with `ffprobe`, and a video player. Extract the archive, keep its directories together, and launch `bin/lilyflower`. Choose a folder, or pass a directory as the first command-line argument. The scanner skips hidden files and symbolic links. Use **Refresh** after changing files.
 
 Both downloads include TinyCLIP. No model download, account or API key is needed on first launch.
 
@@ -19,6 +25,8 @@ Both downloads include TinyCLIP. No model download, account or API key is needed
 - **Viewer** supports swiping, double-tap zoom and pinch-to-zoom. Use the arrow keys and Escape on Linux. Select **Details** for the timestamp, file size, dimensions and available camera or video data. When capture time is unavailable, Lilyflower labels the fallback time or shows that it is unknown.
 - **Favorites** are local bookmarks. Long-press a tile to select multiple items. Share a selection through Android’s share sheet. Android plays videos in the app; Linux opens the desktop video player.
 - **Settings** shows indexing progress and lets you choose white, charcoal or your system theme. Sample items have labeled example dates and stay separate from your files.
+
+![Lilyflower on Linux: a photo timeline in the charcoal theme](docs/screenshots/linux.webp)
 
 ## How search and privacy work
 

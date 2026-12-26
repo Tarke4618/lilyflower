@@ -108,10 +108,11 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 (if (sample) platform.samples() else platform.scan()).sortedByDescending { it.time }
             }
             if (snapshot != items) {
-                val available = snapshot.mapTo(hashSetOf()) { it.uri }
-                selected = selected.intersect(available)
-                if (viewer?.items?.any { it.uri !in available } == true) viewer = null
-                if (detail?.uri !in available && panel == Panel.Details) panel = null
+                val available = snapshot.associateBy { it.uri }
+                selected = selected.intersect(available.keys)
+                if (viewer?.items?.any { available[it.uri]?.revision != it.revision } == true) viewer = null
+                detail = detail?.let { available[it.uri] }
+                if (detail == null && panel == Panel.Details) panel = null
                 if (state.album != null && snapshot.none { it.folder == state.album }) visit(Browser(Section.Albums))
                 thumbnails.clear()
                 items = snapshot
@@ -121,6 +122,8 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         } catch (_: Exception) {
             thumbnails.clear()
             viewer = null
+            detail = null
+            selected = emptySet()
             panel = null
             items = null
             readError = true
@@ -208,7 +211,7 @@ fun rememberListing(app: Gallery): Listing {
     val query = remember(screen.query) { Query(screen.query) }
     val useVisual = query.visual && app.prefs.visual && !app.progress.error
     val progress = if (useVisual || screen.filters.color != null) app.progress else null
-    var listing by remember { mutableStateOf(Listing()) }
+    var listing by remember(app, screen.section, screen.album, screen.searching) { mutableStateOf(Listing()) }
     var embedding by remember(app, query.description, useVisual) { mutableStateOf<FloatArray?>(null) }
     var failed by remember(app, query.description, useVisual) { mutableStateOf(false) }
     LaunchedEffect(query.description, useVisual) {

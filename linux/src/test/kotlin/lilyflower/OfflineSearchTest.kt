@@ -60,4 +60,27 @@ class OfflineSearchTest {
         }
         Unit
     }
+
+    @Test fun anUnreadableImageDoesNotBlockIndexingOrFilenameSearch() = runBlocking {
+        val tmp = Files.createTempDirectory("lilyflower-unreadable").toFile()
+        try {
+            val platform = LinuxPlatform(tmp, File(tmp, ".settings"))
+            File(tmp, "broken.jpg").writeText("incomplete")
+            platform.sampleFile("photo_1025.jpg").copyTo(File(tmp, "IMG_0999.jpg"))
+            val items = platform.scan()
+            val index = VisualIndex(platform, false)
+            var progress = Progress()
+            index.index(items) { progress = it }
+            assertEquals(Progress(ready = 1, total = 2, failed = 1), progress)
+            assertFalse(progress.working)
+            val vector = index.text("a dog in a blanket")
+            val matches = results(items, Browser(searching = true, query = "a dog in a blanket"),
+                Order.Recent, emptySet(), scores = { index.scores(it, vector) })
+            assertEquals("IMG_0999.jpg", matches.single().name)
+            val literals = results(items, Browser(searching = true, query = "broken.jpg"), Order.Recent, emptySet())
+            assertEquals("broken.jpg", literals.single().name)
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
 }
