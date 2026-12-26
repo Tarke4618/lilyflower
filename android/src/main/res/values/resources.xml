@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Lilyflower</string>
+    <color name="crimson">#C52340</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFFDFB</item>
+        <item name="android:colorAccent">@color/crimson</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

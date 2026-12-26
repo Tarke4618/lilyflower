@@ -1,0 +1,244 @@
+package lilyflower
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+enum class Panel { Settings, Layout, Details, Filters }
+data class Viewer(val items: List<Media>, val start: Int)
+
+class Preferences(private val platform: Platform) {
+    var appearance by mutableStateOf(Appearance.entries.find { it.name == platform.setting("theme") } ?: Appearance.System)
+        private set
+    var order by mutableStateOf(Order.entries.find { it.name == platform.setting("order") } ?: Order.Recent)
+        private set
+    var columns by mutableIntStateOf(platform.setting("columns")?.toIntOrNull()?.coerceIn(2, 5) ?: 3)
+        private set
+    var visual by mutableStateOf(platform.setting("visual") != "off")
+        private set
+
+    fun theme(mode: Appearance) {
+        appearance = mode
+        platform.save("theme", mode.name)
+    }
+
+    fun layout(sort: Order, size: Int) {
+        order = sort
+        columns = size
+        platform.save("order", sort.name)
+        platform.save("columns", size.toString())
+    }
+
+    fun visualSearch(enabled: Boolean) {
+        visual = enabled
+        platform.save("visual", if (enabled) "on" else "off")
+    }
+}
+
+class Gallery(val platform: Platform, val access: Access, val prefs: Preferences) {
+    val sample = access == Access.Sample
+    val thumbnails = Thumbnails(platform)
+    val index = VisualIndex(platform, sample)
+    val messages = SnackbarHostState()
+    var items by mutableStateOf<List<Media>?>(null)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var readError by mutableStateOf(false)
+        private set
+    var progress by mutableStateOf(Progress())
+    var refresh by mutableIntStateOf(0)
+    var reindex by mutableIntStateOf(0)
+    var state by mutableStateOf(Browser())
+    var selected by mutableStateOf(emptySet<String>())
+    var viewer by mutableStateOf<Viewer?>(null)
+    var detail by mutableStateOf<Media?>(null)
+    var panel by mutableStateOf<Panel?>(null)
+    var notice by mutableStateOf<String?>(null)
+    private val favoriteKey = if (sample) "demo-favorites" else "favorites"
+    var favorites by mutableStateOf(platform.setting(favoriteKey)?.lines()?.filter(String::isNotBlank)?.toSet().orEmpty())
+        private set
+
+    fun toggleFavorites(uris: Set<String>) {
+        favorites = if (favorites.containsAll(uris)) favorites - uris else favorites + uris
+        platform.save(favoriteKey, favorites.joinToString("\n"))
+    }
+
+    fun select(uri: String) {
+        selected = if (uri in selected) selected - uri else selected + uri
+    }
+
+    fun visit(browser: Browser) {
+        selected = emptySet()
+        state = browser
+    }
+
+    fun share(files: List<Media>) {
+        if (!platform.send(files)) notice = "Unable to open another app for this selection."
+        else selected = emptySet()
+    }
+
+    val canBack get() = panel != null || viewer != null || selected.isNotEmpty() || state != Browser() || sample
+
+    fun back(exitSample: () -> Unit) {
+        when {
+            panel != null -> panel = null
+            viewer != null -> viewer = null
+            selected.isNotEmpty() -> selected = emptySet()
+            state.searching -> visit(Browser(state.section, state.album))
+            state.album != null -> visit(Browser(Section.Albums))
+            state != Browser() -> visit(Browser())
+            sample -> exitSample()
+        }
+    }
+
+    suspend fun load() {
+        loading = true
+        readError = false
+        try {
+            val snapshot = withContext(Dispatchers.IO) {
+                (if (sample) platform.samples() else platform.scan()).sortedByDescending { it.time }
+            }
+            if (snapshot != items) {
+                val available = snapshot.mapTo(hashSetOf()) { it.uri }
+                selected = selected.intersect(available)
+                if (viewer?.items?.any { it.uri !in available } == true) viewer = null
+                if (detail?.uri !in available && panel == Panel.Details) panel = null
+                if (state.album != null && snapshot.none { it.folder == state.album }) visit(Browser(Section.Albums))
+                thumbnails.clear()
+                items = snapshot
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            thumbnails.clear()
+            viewer = null
+            panel = null
+            items = null
+            readError = true
+        } finally {
+            loading = false
+        }
+    }
+}
+
+@Composable
+fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamples: Boolean = false) {
+    val prefs = remember(platform) { Preferences(platform) }
+    var sample by remember { mutableStateOf(startWithSamples) }
+    val actual = remember(revision, sample) { platform.access() }
+    val access = if (sample) Access.Sample else actual
+    val app = remember(access, platform) { Gallery(platform, access, prefs) }
+    val dark = when (prefs.appearance) {
+        Appearance.System -> isSystemInDarkTheme()
+        Appearance.Dark -> true
+        Appearance.Light -> false
+    }
+    val leavePreview = { sample = false }
+    platform.SystemBars(dark || app.viewer != null)
+    platform.Back(app.canBack) { app.back(leavePreview) }
+
+    LaunchedEffect(app, revision, app.refresh) {
+        if (access != Access.None) app.load()
+        else if (!platform.desktop) runCatching { app.index.clear() }
+    }
+    LaunchedEffect(app, app.items, active, prefs.visual, app.reindex) {
+        val files = app.items ?: return@LaunchedEffect
+        if (!active) return@LaunchedEffect
+        try {
+            if (prefs.visual) {
+                app.index.index(files) { app.progress = it }
+            } else {
+                app.index.clear()
+                app.progress = Progress()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            app.progress = app.progress.copy(error = true)
+        } catch (_: LinkageError) {
+            app.progress = Progress(error = true)
+        }
+    }
+    LaunchedEffect(app, app.notice) {
+        val message = app.notice ?: return@LaunchedEffect
+        app.messages.showSnackbar(message)
+        app.notice = null
+    }
+    LilyTheme(platform.faces, dark) {
+        Surface(Modifier.fillMaxSize(), color = if (app.viewer == null) ink.surface else androidx.compose.ui.graphics.Color.Black) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                if (access == Access.None) {
+                    Welcome(platform, dark, {
+                        prefs.theme(if (dark) Appearance.Light else Appearance.Dark)
+                    }) { sample = true }
+                } else {
+                    key(app) {
+                        Collection(app, leavePreview)
+                        app.viewer?.let { Lightbox(app, it) }
+                        PanelHost(app, leavePreview)
+                    }
+                }
+                SnackbarHost(app.messages, Modifier.align(Alignment.BottomCenter).padding(18.dp))
+            }
+        }
+    }
+}
+
+data class Listing(
+    val items: List<Media> = emptyList(),
+    val busy: Boolean = true,
+    val visualFailure: Boolean = false,
+)
+
+@Composable
+fun rememberListing(app: Gallery): Listing {
+    val screen = app.state
+    val files = app.items.orEmpty()
+    val order = app.prefs.order
+    val favorite = app.favorites
+    val query = remember(screen.query) { Query(screen.query) }
+    val useVisual = query.visual && app.prefs.visual && !app.progress.error
+    val progress = if (useVisual || screen.filters.color != null) app.progress else null
+    var listing by remember { mutableStateOf(Listing()) }
+    var embedding by remember(app, query.description, useVisual) { mutableStateOf<FloatArray?>(null) }
+    var failed by remember(app, query.description, useVisual) { mutableStateOf(false) }
+    LaunchedEffect(query.description, useVisual) {
+        if (useVisual) {
+            delay(310)
+            try {
+                embedding = app.index.text(query.description)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failed = true
+            } catch (_: LinkageError) {
+                failed = true
+            }
+        }
+    }
+    LaunchedEffect(files, screen, order, favorite, progress, embedding, failed) {
+        val vector = embedding
+        val filtered = withContext(Dispatchers.Default) {
+            val rank: ((List<Media>) -> FloatArray)? = vector?.let { features ->
+                { candidates -> app.index.scores(candidates, features) }
+            }
+            try {
+                Listing(results(files, screen, order, favorite, app.index::colors, rank),
+                    busy = useVisual && vector == null && !failed, visualFailure = failed)
+            } catch (_: IllegalStateException) {
+                Listing(results(files, screen, order, favorite, app.index::colors), busy = false, visualFailure = true)
+            }
+        }
+        listing = filtered
+    }
+    return listing
+}

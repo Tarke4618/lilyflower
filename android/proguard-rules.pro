@@ -1,0 +1,2 @@
+-keep class lilyflower.Native { *; }
+-keep class ai.onnxruntime.** { *; }

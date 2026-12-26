@@ -1,11 +1,20 @@
-
 [package]
 name = "lilyflower-core"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
+publish = false
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-kamadak-exif = "0.5"
-walkdir = "2.5"
-chrono = "0.4"
+jni = "0.21.1"
+regex = "1"
+rusqlite = { version = "0.38", features = ["bundled"] }
+unicode-normalization = "0.1"
 
+[profile.release]
+strip = "symbols"
+lto = "thin"
+codegen-units = 1

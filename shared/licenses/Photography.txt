@@ -1,0 +1,22 @@
+Sample and welcome photos, via Lorem Picsum, used under the Unsplash License.
+https://unsplash.com/license
+
+106   Arvee Marie                       https://unsplash.com/photos/YnfGtpt2gf4
+177   Danka & Peter                     https://unsplash.com/photos/tvicgTdh7Fg
+124   Anton Sulsky                      https://unsplash.com/photos/fj0tFloTPGQ
+1080  veeterzy                          https://unsplash.com/photos/OJJIaFZOeX4
+1043  Christian Joudrey                 https://unsplash.com/photos/mWRR1xj95hg
+1025  Matthew Wiebe                     https://unsplash.com/photos/U5rMrSI7Pn4
+1067  Kevin Young                       https://unsplash.com/photos/-icmOdYWXuQ
+867   Stefanus Martanto Setyo Husodo    https://unsplash.com/photos/GKR1tBkmW3M
+42    Luke Chesser                      https://unsplash.com/photos/KR2mdHJ5qMg
+1003  E+N Photographies                 https://unsplash.com/photos/GYumuBnTqKc
+1041  Tim Marshall                      https://unsplash.com/photos/yEOCA6oiVqg
+164   Linh Nguyen                       https://unsplash.com/photos/agkblvPff5U
+1035  Jared Erondu                      https://unsplash.com/photos/j4PaE7E2_Ws
+883   Joshua Earle                      https://unsplash.com/photos/ZMcLVBi9xx4
+108   Florian Klauer                    https://unsplash.com/photos/t1mqA3V3-7g
+
+Flower video (audio removed), CC0, MDN interactive examples:
+https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4
+https://creativecommons.org/publicdomain/zero/1.0/

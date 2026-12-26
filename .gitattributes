@@ -1,0 +1,9 @@
+* text=auto
+*.bat text eol=crlf
+*.sh text eol=lf
+gradlew text eol=lf
+*.ttf binary
+*.jar binary
+*.jpg binary
+*.mp4 binary
+core-engine/assets/merges.txt linguist-vendored

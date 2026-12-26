@@ -1,126 +1,62 @@
-# 🌹 Lilyflower Gallery
+# Lilyflower
 
-**AI-powered media gallery for Android & Linux** — with a striking Red/White & Charcoal theme.
+An offline photo and video gallery for **Android** and **Linux**. Search by describing a scene, browse by day, or filter by color. Try “a dog in a blanket” in the sample gallery to see how it works without sharing your library.
 
-Lilyflower is a cross-platform gallery app that organizes your **photos** and **videos** into separate sections, shows full **date/time & EXIF details** for every file, and lets you search your entire storage with **plain English descriptions** — powered entirely by **on-device AI** (no cloud, fully private).
+[Download the Android APK](https://github.com/Tarke4618/lilyflower/releases/download/v1.0/lilyflower-1.0.apk) · [Download for Linux x86-64](https://github.com/Tarke4618/lilyflower/releases/download/v1.0/lilyflower-1.0-linux-x86_64.tar.gz) · [Release notes and checksums](https://github.com/Tarke4618/lilyflower/releases/tag/v1.0)
 
-> Try it: type `"white dog with black spots"` and watch it find the dalmatian in your photos.
+## Start here
 
-## ✨ Features
+**Android 7.0 or later** · Install the signed APK. Select **Open my gallery**, then choose how much access to grant. On Android 14 and later you can share selected items and change that selection with **Manage**. Version 1.0 has a new package name, `io.github.tarke4618.lilyflower`, and installs alongside the old preview.
 
-| Feature | Description |
-| :--- | :--- |
-| 📷 **Photos section** | Date-grouped grid (Today, Yesterday, Month/Year), pinch-to-zoom columns, quick selection, favorites |
-| 🎬 **Videos section** | Separate tab with duration/resolution overlays, inline fast preview, filters by length & resolution |
-| 🤖 **AI search bar (bottom)** | Floating natural-language search using on-device MobileCLIP semantic matching + quick tag chips (🐶 Dogs, 🌅 Sunsets, 🧾 Receipts…) |
-| 🎨 **Dominant color search** | K-Means palette extraction per image — filter media by color swatch |
-| 👤 **People view** | On-device face clustering (no face data ever leaves your device) |
-| 🧹 **Smart cleanup** | Finds blurry shots, screenshots, near-duplicates & large files to reclaim storage |
-| 🔒 **Private vault** | AES-256 encrypted folder locked with biometrics (Android) / password (Linux) |
-| 📊 **Details sheet** | Exact **date & time** (e.g. `Fri, Dec 25, 2026 • 4:15:30 PM`), location/GPS, camera & lens EXIF, video codecs/FPS/bitrate, file path, size, dimensions |
-| 🌗 **Red themes** | *Ruby White* (light: `#D32F2F` on white/warm-gray) and *Charcoal Crimson* (dark: `#FF5252` on deep charcoal) |
+**Linux x86-64** · Install a desktop Java runtime (17 or later), FFmpeg with `ffprobe`, and a video player. Extract the archive, keep its directories together, and launch `bin/lilyflower`. Choose a folder, or pass a directory as the first command-line argument. The scanner skips hidden files and symbolic links. Use **Refresh** after changing files.
 
-## 🛠️ Tech Stack
+Both downloads include TinyCLIP. No model download, account or API key is needed on first launch.
 
-- **Flutter** (Dart) — single codebase for Android + Linux desktop (GTK)
-- **SQLite + sqlite-vec** — local media index, EXIF metadata & 512-dim AI vector index
-- **ONNX Runtime** — on-device inference for MobileCLIP (semantic search) & face embeddings
-- **media_kit** (libmpv) — hardware-accelerated video playback on both platforms
-- **EXIF parsing** — capture date/time, GPS, camera model, aperture, ISO, shutter, focal length
-- **AES-256 + flutter_secure_storage** — vault encryption
+## Using the gallery
 
-## 📱 Screens
+- **Photos and Videos** have separate timelines. Open **View options** to change tile size or sort by date, size or name. **Albums** groups items by folder.
+- **Search** spans all accessible photos and videos. Try `waves on a beach`, `June 2026`, `IMG_1234`, or `videos yesterday`. Combine descriptions with a color, year, favorites or video length. English descriptions work best.
+- **Viewer** supports swiping, double-tap zoom and pinch-to-zoom. Use the arrow keys and Escape on Linux. Select **Details** for the timestamp, file size, dimensions and available camera or video data. When capture time is unavailable, Lilyflower labels the fallback time or shows that it is unknown.
+- **Favorites** are local bookmarks. Long-press a tile to select multiple items. Share a selection through Android’s share sheet. Android plays videos in the app; Linux opens the desktop video player.
+- **Settings** shows indexing progress and lets you choose white, charcoal or your system theme. Sample items have labeled example dates and stay separate from your files.
 
-*Photos* · *Videos* · *AI Search* · *Details* · *People* · *Cleanup* · *Vault*
+## How search and privacy work
 
-```
-┌─────────────────────────────────────┐
-│  Lilyflower            📷 🎬 👤 🧹 🔒 │
-├─────────────────────────────────────┤
-│  Today · Dec 25, 2026               │
-│  ┌───┐ ┌───┐ ┌───┐ ┌───┐           │
-│  │   │ │   │ │   │ │   │           │
-│  └───┘ └───┘ └───┘ └───┘           │
-│  Yesterday · Dec 24, 2026           │
-│  ┌───┐ ┌───┐ ┌───┐                  │
-│  │▶12│ │   │ │   │                  │
-│  └───┘ └───┘ └───┘                  │
-├─────────────────────────────────────┤
-│ 🔍 "white dog with black spots"  🎙️ │
-│ 🐶 Dogs · 🌅 Sunsets · 🧾 Receipts  │
-└─────────────────────────────────────┘
+The gallery can be used as soon as files are listed. Visual search gradually indexes the library while the app is open. It compares the text with photos and a representative preview from each video. Results are approximate: it can miss a scene elsewhere in a clip or a subject outside the preview crop. Names and dates remain searchable even if visual search is off.
+
+The Rust engine stores media identifiers, color information and 512-dimensional feature vectors in local SQLite. Changed and inaccessible items are removed from the index on the next successful scan. Turn **Visual search** off to clear the index for the current library. Originals are read-only. Favorites and settings are kept separately. Android stores this data in app-private storage and requests no Internet permission. Linux uses `$XDG_DATA_HOME/lilyflower` or `~/.local/share/lilyflower` by default. Sharing or opening a file in another program gives that program access to the selected file.
+
+## Build and test
+
+Use a Linux x86-64 host with JDK 21, a C compiler, Rust stable (1.88+), Python 3.12, FFmpeg and `ffprobe`. The Gradle wrapper is included. The first build downloads the pinned, checksum-verified [TinyCLIP ONNX model](https://huggingface.co/onnx-community/TinyCLIP-ViT-40M-32-Text-19M-LAION400M-ONNX) and splits its image and text encoders. Build outputs and model weights are excluded from Git.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r tools/requirements.txt
+cargo test --manifest-path core-engine/Cargo.toml --locked
+./gradlew -PdesktopOnly :linux:test :linux:distTar
+./gradlew -PdesktopOnly :linux:run --args=--sample
 ```
 
-## 🏗️ Architecture
+For Android, set `ANDROID_HOME` to the SDK root, accept the SDK licenses and install:
 
-```
-lib/
-├── main.dart                 # app entry, theme setup (Ruby White / Charcoal Crimson)
-├── app/
-│   ├── app.dart              # root widget, routing
-│   └── theme.dart            # Red/White + Red/Charcoal color system
-├── core/
-│   ├── db/                   # SQLite schema, DAOs, vector index
-│   ├── scanner/              # storage scanning, EXIF extraction, video metadata
-│   └── ai/                   # CLIP text/image encoders, face embeddings, k-means color
-├── features/
-│   ├── photos/               # photos grid, viewer
-│   ├── videos/               # videos grid, player (media_kit)
-│   ├── search/               # bottom AI search bar + results
-│   ├── details/              # date/time + EXIF details sheet
-│   ├── people/               # face clusters
-│   ├── cleanup/              # smart cleanup assistant
-│   └── vault/                # encrypted private vault
+```sh
+sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+./gradlew :android:assembleDebug
 ```
 
-## 🚀 Getting Started
+The debug APK is in `android/build/outputs/apk/debug/`. Set `LILY_ABIS=x86_64` for a single-ABI emulator build. Release builds are unsigned until the dedicated signing step. See [release engineering](docs/releasing.md).
 
-### Prerequisites
+| Directory | Responsibility |
+| --- | --- |
+| `shared/` | Kotlin Compose UI, browsing, filters, model inference, bundled sample gallery |
+| `core-engine/` | Rust CLIP tokenizer, palette extraction, incremental SQLite index and similarity scoring |
+| `android/` | MediaStore, permissions, EXIF, Media3 playback and sharing |
+| `linux/` | Folder scanning, image decoding, FFmpeg, desktop integration and JVM tests |
+| `tools/` | Model preparation, Rust cross-compilation and Android device smoke tests |
 
-- [Flutter SDK](https://docs.flutter.dev/get-started/install) 3.32+ (with Android or Linux desktop support enabled)
-- For Android: Android SDK 34+, min API 24
-- For Linux: GTK3 development libraries
+## Credits
 
-### Run
-
-```bash
-# Linux desktop
-flutter create --platforms linux .
-flutter run -d linux
-
-# Android
-flutter create --platforms android .
-flutter run
-```
-
-### Build
-
-```bash
-# Linux
-flutter build linux --release
-
-# Android APK / AAB
-flutter build apk --release
-flutter build appbundle --release
-```
-
-## 🔐 Privacy
-
-Lilyflower is **offline-first**. All media scanning, EXIF parsing, face detection, and semantic search run **100% on your device**. No photos, videos, or embeddings are ever uploaded to any server.
-
-## 📜 Roadmap
-
-- [x] Project scaffolding & theme system
-- [ ] Storage scanner + EXIF metadata pipeline
-- [ ] Photos & videos sections with date grouping
-- [ ] Full details sheet (date/time, EXIF, file info)
-- [ ] MobileCLIP on-device semantic search
-- [ ] Dominant color extraction & search
-- [ ] Video keyframe scene indexing
-- [ ] Face clustering (People view)
-- [ ] Smart cleanup assistant
-- [ ] Encrypted vault
-
-## 📄 License
-
-MIT
+Lilyflower code is [MIT licensed](LICENSE). The [TinyCLIP model](https://huggingface.co/wkcn/TinyCLIP-ViT-40M-32-Text-19M-LAION400M), tokenizer data, fonts, icons, photography and sample clip have their own [licenses and credits](shared/licenses/). The sample photos are from Unsplash via Lorem Picsum; the silent sample clip is from MDN.

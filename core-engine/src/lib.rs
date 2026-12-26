@@ -1,62 +1,112 @@
-use std::path::Path;
-use walkdir::WalkDir;
-use chrono::{DateTime, Utc};
-use std::fs;
-use std::fs::File;
-use std::io::BufReader;
+mod index;
+mod tokens;
 
-pub struct MediaFile {
-    pub path: String,
-    pub created_at: DateTime<Utc>,
-    pub is_video: bool,
-    pub size: u64,
+use index::{Index, Result, DIM};
+use jni::{
+    objects::{JFloatArray, JIntArray, JObject, JString},
+    sys::{jfloatArray, jint, jintArray, jlongArray},
+    JNIEnv,
+};
+use std::sync::Mutex;
+
+// The JVM never owns raw native pointers. The lock also serializes short SQLite
+// operations from the indexer and the interactive search dispatcher.
+static DATABASE: Mutex<Option<(String, Index)>> = Mutex::new(None);
+
+fn with_index<T>(path: String, work: impl FnOnce(&mut Index) -> Result<T>) -> Result<T> {
+    let mut guard = DATABASE.lock().map_err(|_| "Search database unavailable")?;
+    if guard.as_ref().map(|(p, _)| p) != Some(&path) {
+        let db = Index::open(&path)?;
+        *guard = Some((path, db));
+    }
+    work(&mut guard.as_mut().unwrap().1)
 }
 
-pub fn scan_directory(path: &str) -> Vec<MediaFile> {
-    let mut media_files = Vec::new();
-    
-    for entry in WalkDir::new(path).into_iter().filter_map(|e| e.ok()) {
-        let p = entry.path();
-        if p.is_file() {
-            let extension = p.extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_lowercase();
-            
-            let is_photo = matches!(extension.as_str(), "jpg" | "jpeg" | "png");
-            let is_video = matches!(extension.as_str(), "mp4" | "mov" | "mkv");
-            
-            if is_photo || is_video {
-                if let Ok(metadata) = fs::metadata(p) {
-                    let mut created_at: DateTime<Utc> = metadata.created()
-                        .ok()
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map(|d| DateTime::from_timestamp(d.as_secs() as i64, 0).unwrap_or(Utc::now()))
-                        .unwrap_or(Utc::now());
-
-                    // Try to get EXIF date for photos
-                    if is_photo {
-                        if let Ok(file) = File::open(p) {
-                            let mut reader = BufReader::new(file);
-                            let exifreader = exif::Reader::new();
-                            if let Ok(exif) = exifreader.read_from_container(&mut reader) {
-                                if let Some(field) = exif.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY) {
-                                    // Parse EXIF date format "YYYY:MM:DD HH:MM:SS"
-                                    // (Simplified for this MVP)
-                                }
-                            }
-                        }
-                    }
-
-                    media_files.push(MediaFile {
-                        path: p.to_string_lossy().into_owned(),
-                        created_at,
-                        is_video,
-                        size: metadata.len(),
-                    });
-                }
-            }
+fn bridge<T: Default>(mut env: JNIEnv, work: impl FnOnce(&mut JNIEnv) -> Result<T>) -> T {
+    match work(&mut env) {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = env.throw_new("java/lang/IllegalStateException", error.to_string());
+            T::default()
         }
     }
-    media_files
+}
+
+fn vector(env: &JNIEnv, input: &JFloatArray) -> Result<Vec<f32>> {
+    if env.get_array_length(input)? != DIM as i32 {
+        return Err("Expected a 512-dimensional embedding".into());
+    }
+    let mut result = vec![0.0; DIM];
+    env.get_float_array_region(input, 0, &mut result)?;
+    Ok(result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_lilyflower_Native_tokens(
+    env: JNIEnv,
+    _: JObject,
+    text: JString,
+) -> jlongArray {
+    bridge(env, |env| {
+        let ids = tokens::encode(&String::from(env.get_string(&text)?));
+        let result = env.new_long_array(ids.len() as i32)?;
+        env.set_long_array_region(&result, 0, &ids)?;
+        Ok(result.into_raw())
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_lilyflower_Native_reconcile(
+    env: JNIEnv,
+    _: JObject,
+    path: JString,
+    keys: JString,
+) -> jintArray {
+    bridge(env, |env| {
+        let keys = String::from(env.get_string(&keys)?);
+        let colors = with_index(env.get_string(&path)?.into(), |db| db.reconcile(&keys))?;
+        let result = env.new_int_array(colors.len() as i32)?;
+        env.set_int_array_region(&result, 0, &colors)?;
+        Ok(result.into_raw())
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_lilyflower_Native_save(
+    env: JNIEnv,
+    _: JObject,
+    path: JString,
+    key: JString,
+    input: JFloatArray,
+    pixels: JIntArray,
+) -> jint {
+    bridge(env, |env| {
+        let key = String::from(env.get_string(&key)?);
+        let features = vector(env, &input)?;
+        let mut rgb = vec![0; env.get_array_length(&pixels)? as usize];
+        env.get_int_array_region(&pixels, 0, &mut rgb)?;
+        let colors = index::palette(&rgb);
+        with_index(env.get_string(&path)?.into(), |db| {
+            db.save(&key, colors, features)
+        })?;
+        Ok(colors)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_lilyflower_Native_scores(
+    env: JNIEnv,
+    _: JObject,
+    path: JString,
+    keys: JString,
+    input: JFloatArray,
+) -> jfloatArray {
+    bridge(env, |env| {
+        let keys = String::from(env.get_string(&keys)?);
+        let query = vector(env, &input)?;
+        let scores = with_index(env.get_string(&path)?.into(), |db| db.scores(&keys, query))?;
+        let result = env.new_float_array(scores.len() as i32)?;
+        env.set_float_array_region(&result, 0, &scores)?;
+        Ok(result.into_raw())
+    })
 }
