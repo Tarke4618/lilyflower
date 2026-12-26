@@ -11,7 +11,7 @@ allprojects {
 
 tasks.register<Exec>("prepareModels") {
     description = "Verify TinyCLIP and split the two encoders for offline use"
-    inputs.file("tools/models.py")
+    inputs.files("tools/models.py", "tools/requirements.txt", "core-engine/assets/merges.txt")
     outputs.dir(layout.buildDirectory.dir("models"))
     commandLine(providers.environmentVariable("PYTHON").getOrElse("python3"), "tools/models.py")
 }
