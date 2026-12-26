@@ -41,7 +41,11 @@ tasks.test {
 tasks.jar { manifest.attributes("Implementation-Version" to project.version) }
 tasks.distTar {
     compression = Compression.GZIP
-    archiveFileName.set("lilyflower-${project.version}-linux-x86_64.tar.gz")
+    archiveExtension.set("tar.gz")
+    archiveBaseName.set("lilyflower")
+    archiveClassifier.set("linux-x86_64")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
 }
 
 dependencies {

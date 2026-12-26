@@ -9,9 +9,14 @@ import androidx.compose.ui.window.rememberWindowState
 import java.awt.Dimension
 import java.io.File
 
-fun main(args: Array<String>) = application {
+fun main(args: Array<String>) {
+    // Construct the platform before Compose loads Skia (see LinuxPlatform).
+    val platform = LinuxPlatform(args.firstOrNull()?.let(::File)?.takeIf { it.isDirectory })
+    showGallery(platform, args.contains("--sample"))
+}
+
+private fun showGallery(platform: LinuxPlatform, sample: Boolean) = application {
     val state = rememberWindowState(width = 1160.dp, height = 790.dp)
-    val platform = remember { LinuxPlatform(args.firstOrNull()?.let(::File)?.takeIf { it.isDirectory }) }
     Window(
         title = "Lilyflower",
         state = state,
@@ -27,6 +32,6 @@ fun main(args: Array<String>) = application {
             window.minimumSize = Dimension(390, 540)
             platform.owner = window
         }
-        Lilyflower(platform, platform.revision, !state.isMinimized, args.contains("--sample"))
+        Lilyflower(platform, platform.revision, !state.isMinimized, sample)
     }
 }

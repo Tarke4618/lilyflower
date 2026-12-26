@@ -1,5 +1,6 @@
 package lilyflower
 
+import ai.onnxruntime.OrtEnvironment
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -41,6 +42,21 @@ class LinuxPlatform(
         "lilyflower",
     ),
 ) : Platform {
+    companion object {
+        init {
+            // Temurin statically links its C++ runtime. Loading Skia first on
+            // that JVM can crash ONNX Runtime in libstdc++ during initialization.
+            // Load the process-wide environment here, leaving both models lazy.
+            try {
+                OrtEnvironment.getEnvironment()
+            } catch (_: LinkageError) {
+                // The gallery can still browse and filter by name and date.
+            } catch (_: Exception) {
+                // The indexer reports any unavailable runtime in Settings.
+            }
+        }
+    }
+
     private val base by lazy { File(javaClass.protectionDomain.codeSource.location.toURI()).parentFile.parentFile }
     private val file = File(data, "library.properties")
     private val settings = Properties().apply {
