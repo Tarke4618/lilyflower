@@ -25,12 +25,20 @@ internal data class FileInfo(
     val mime: String, val orientation: Int,
 )
 
+internal data class LinuxFileId(val key: Any?, val created: Long, val modified: Long)
+
+internal fun BasicFileAttributes.identity() = LinuxFileId(
+    fileKey(), creationTime().to(TimeUnit.NANOSECONDS), lastModifiedTime().to(TimeUnit.NANOSECONDS),
+)
+
 /** Cache only expensive EXIF and ffprobe results. The live directory walk
  * remains authoritative for membership, access and revision on every scan. */
 internal class MediaCatalog(private val data: File, private val reader: FileMedia) {
     private val cache = File(data, "metadata-v1.bin")
     private data class Stamp(val nanos: Long, val size: Long, val key: Int)
-    private class Entry(val file: File, val video: Boolean, val stamp: Stamp, var info: FileInfo?) {
+    private class Entry(
+        val file: File, val video: Boolean, val stamp: Stamp, val identity: LinuxFileId, var info: FileInfo?,
+    ) {
         fun media(labels: MediaLabels): Media {
             val details = checkNotNull(info)
             val modified = TimeUnit.NANOSECONDS.toMillis(stamp.nanos)
@@ -43,7 +51,7 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
                 file.toURI().toASCIIString(), file.name, labels.share(file.parentFile.name.ifBlank { "/" }),
                 labels.share(file.parent), video, if (details.captured > 0) details.captured else modified,
                 source, modified, stamp.size, details.width, details.height,
-                details.duration, labels.share(details.mime), details.orientation,
+                details.duration, labels.share(details.mime), details.orientation, identity,
             )
         }
     }
@@ -74,9 +82,10 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
                 val file = path.toFile()
                 val video = reader.isVideo(file) ?: return FileVisitResult.CONTINUE
                 if (!Files.isReadable(path)) return FileVisitResult.CONTINUE
-                val stamp = Stamp(attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS), attrs.size(), attrs.fileKey().hashCode())
+                val identity = attrs.identity()
+                val stamp = Stamp(identity.modified, attrs.size(), identity.key.hashCode())
                 val cached = previous?.remove(file.path)?.takeIf { it.first == stamp }?.second
-                val entry = Entry(file, video, stamp, cached)
+                val entry = Entry(file, video, stamp, identity, cached)
                 files.add(entry)
                 if (cached == null) pending.add(entry)
                 return FileVisitResult.CONTINUE

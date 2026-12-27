@@ -115,6 +115,9 @@ internal fun MoreActions(app: Gallery) {
     }
     HorizontalDivider(color = ink.outlineVariant, modifier = Modifier.padding(vertical = 4.dp))
     if (single != null) {
+        if (app.state.searching || app.state.album != single.folder) {
+            Setting(Lucide.Layers, "Show in album", single.album) { app.showInAlbum(single) }
+        }
         Setting(Lucide.ExternalLink, if (desktop) "Open externally" else "Open with") {
             app.launch(ExternalAction.Open)
         }
@@ -286,9 +289,24 @@ internal fun DestinationPanel(app: Gallery, move: Boolean) {
     }
     destinations?.let { list ->
         if (list.isNotEmpty()) {
-            PanelLabel("Albums")
+            var query by remember { mutableStateOf("") }
+            if (list.size > 5) {
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    singleLine = true, label = { Text("Find an album") },
+                    leadingIcon = { Icon(Lucide.Search, null, Modifier.size(20.dp)) },
+                    trailingIcon = if (query.isEmpty()) null else ({
+                        Action(Lucide.X, "Clear album search") { query = "" }
+                    }))
+            } else PanelLabel("Albums")
+            val matches = remember(list, query) {
+                val term = query.trim()
+                if (term.isEmpty() || list.size <= 5) list else list.filter {
+                    it.title.contains(term, ignoreCase = true) || it.folder.contains(term, ignoreCase = true)
+                }
+            }
+            if (matches.isEmpty()) Text("No matching albums", color = ink.onSurfaceVariant, style = type.bodyMedium)
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
-                items(list, key = { it.folder }) { album ->
+                items(matches, key = { it.folder }) { album ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                         .clickable { submit(album.folder) }.padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

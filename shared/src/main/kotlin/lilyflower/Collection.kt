@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -56,12 +57,13 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
     }
     val scope = rememberCoroutineScope()
     val folders = screen.section == Section.Albums && screen.album == null && !screen.searching
-    val selected = remember(listing, app.items, app.selected) {
-        if (app.selected.isEmpty()) emptyList() else {
-            val visible = listing.items.filter { it.uri in app.selected }
+    val chosen = app.selected
+    val selected = remember(listing, app.items, chosen) {
+        if (chosen.isEmpty()) emptyList() else {
+            val visible = listing.items.filter { it.uri in chosen }
             // Results can be re-ranked or unavailable while the encoder is
             // suspended. Keep actions consistent with the selection count.
-            if (visible.size == app.selected.size) visible else app.items.orEmpty().filter { it.uri in app.selected }
+            if (visible.size == chosen.size) visible else app.items.orEmpty().filter { it.uri in chosen }
         }
     }
     if (app.platform.desktop && (!screen.searching || app.selecting) &&
@@ -90,7 +92,17 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
     }
     LaunchedEffect(screen.query, screen.filters, screen.album, app.prefs.order) {
         if (screen.searching) searchGrid.scrollToItem(0)
-        if (screen.album != null) albumGrid.scrollToItem(0)
+        if (screen.album != null && app.highlight == null) albumGrid.scrollToItem(0)
+    }
+    val reveal = app.highlight
+    if (reveal != null && !listing.busy) {
+        LaunchedEffect(reveal, listing) {
+            listing.tileIndex(reveal)?.let {
+                albumGrid.scrollToItem(it)
+                delay(3000)
+            }
+            app.highlight = null
+        }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
@@ -469,6 +481,7 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
     val active = file.uri in app.selected
     val starred = file.uri in app.favorites
     val selecting = app.selecting
+    val revealed = !selecting && file.uri == app.highlight
     val hover = if (app.platform.desktop) remember { MutableInteractionSource() } else null
     val hovered = hover != null && hover.collectIsHoveredAsState().value && !selecting
     val radius = RoundedCornerShape(if (landscape) 14.dp else 9.dp)
@@ -510,6 +523,12 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
             Thumbnail(app, file, edge)
             if (active) Box(Modifier.matchParentSize().background(ink.primary.copy(alpha = .18f))
                 .border(3.dp, ink.primary, radius))
+            else if (revealed) {
+                Box(Modifier.matchParentSize().border(4.dp, ink.primary, radius))
+                Text(file.name, Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(ink.primary).padding(horizontal = 7.dp, vertical = 5.dp),
+                    color = ink.onPrimary, style = type.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             if (selecting) Box(
                 Modifier.align(Alignment.TopEnd).padding(7.dp).size(22.dp)
                     .background(if (active) ink.primary else Color.Black.copy(alpha = .22f), CircleShape)
@@ -534,7 +553,7 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
                     else Icon(Lucide.Heart, null, Modifier.size(18.dp), Color.White)
                 }
             }
-            if (hovered && !file.video && !landscape) {
+            if (hovered && !file.video && !landscape && !revealed) {
                 Text(file.timeLabel, Modifier.align(Alignment.BottomStart).fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .68f))))
                     .padding(start = 9.dp, top = 19.dp, bottom = 7.dp), style = type.labelSmall,
@@ -544,7 +563,7 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
                 .background(Color.Black.copy(alpha = .52f), CircleShape), Alignment.Center) {
                 FilledHeart(15.dp, Color.White)
             }
-            if (file.video) {
+            if (file.video && !revealed) {
                 Row(Modifier.align(Alignment.BottomEnd).padding(if (landscape) 10.dp else 5.dp)
                     .background(Color.Black.copy(alpha = .72f), CircleShape)
                     .padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -571,7 +590,7 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
 }
 
 @Composable
-fun Thumbnail(app: Gallery, item: Media, edge: Int) = key(item.revision) {
+fun Thumbnail(app: Gallery, item: Media, edge: Int) = key(item) {
     var bitmap by remember { mutableStateOf(app.thumbnails.peek(item, 1)) }
     var failed by remember(edge) { mutableStateOf(false) }
     LaunchedEffect(edge) {

@@ -47,6 +47,9 @@ data class Media(
     val duration: Long = 0,
     val mime: String = "",
     val orientation: Int = 1,
+    // Opaque identity from this scan (Linux file key or MediaStore generation).
+    // A replacement can have an identical path, size and modification time.
+    val changeToken: Any? = null,
 ) {
     val revision = "$uri|$changed|$bytes"
     val date: LocalDateTime? get() = if (source == Timestamp.Unknown) null else
@@ -166,7 +169,7 @@ class Thumbnails(private val platform: Platform) {
     // Bounded stripes keep simultaneous requests from decoding it twice.
     private val pending = Array(32) { Mutex() }
     private val limit = minOf(24L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 8)
-    private data class Preview(val revision: String, val image: ImageBitmap, val edge: Int) {
+    private data class Preview(val item: Media, val image: ImageBitmap, val edge: Int) {
         val bytes = image.width.toLong() * image.height * 4
     }
     private val cache = LinkedHashMap<String, Preview>(32, .75f, true)
@@ -184,7 +187,7 @@ class Thumbnails(private val platform: Platform) {
         val iterator = cache.entries.iterator()
         while (iterator.hasNext()) {
             val (uri, preview) = iterator.next()
-            if (available[uri]?.revision != preview.revision) {
+            if (available[uri] != preview.item) {
                 used -= preview.bytes
                 iterator.remove()
             }
@@ -192,7 +195,7 @@ class Thumbnails(private val platform: Platform) {
     }
 
     @Synchronized fun peek(item: Media, edge: Int = 224): ImageBitmap? =
-        cache[item.uri]?.takeIf { it.revision == item.revision && it.edge >= edge }?.image
+        cache[item.uri]?.takeIf { it.item == item && it.edge >= edge }?.image
 
     suspend fun load(item: Media, full: Boolean = false, edge: Int = if (full) 2880 else 384): ImageBitmap? {
         if (full) return withContext(workers) { decode(item, edge, true) }
@@ -203,7 +206,7 @@ class Thumbnails(private val platform: Platform) {
                 val token = synchronized(this@Thumbnails) { generation }
                 val image = decode(item, edge, false) ?: return@withLock null
                 synchronized(this@Thumbnails) {
-                    val preview = Preview(item.revision, image, edge)
+                    val preview = Preview(item, image, edge)
                     if (token == generation && preview.bytes <= limit) {
                         used -= cache.put(item.uri, preview)?.bytes ?: 0
                         used += preview.bytes

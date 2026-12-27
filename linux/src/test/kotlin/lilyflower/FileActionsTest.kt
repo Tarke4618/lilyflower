@@ -4,8 +4,13 @@ import androidx.compose.ui.geometry.Offset
 import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlin.test.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 
 class FileActionsTest {
@@ -67,7 +72,7 @@ class FileActionsTest {
         assertTrue(out.listFiles().orEmpty().none { it.name.endsWith(".part") })
     }
 
-    @Test fun changedItemsAreSkippedAndRemainSelectedAfterPartialSuccess() = library { platform, root ->
+    @Test fun changedItemsAreSkippedAndRequireReselectionAfterPartialSuccess() = library { platform, root ->
         val change = platform.sampleFile("photo_124.jpg").copyTo(File(root, "change.jpg"))
         val keep = platform.sampleFile("photo_106.jpg").copyTo(File(root, "keep.jpg"))
         val app = Gallery(platform, Access.Full, Preferences(platform))
@@ -77,11 +82,132 @@ class FileActionsTest {
         change.appendBytes(byteArrayOf(0))
         val out = File(root, "out")
         app.runChange(FileAction.Move, batch, out.path)
-        assertEquals(setOf(change.toURI().toASCIIString()), app.selected)
+        assertTrue(app.selected.isEmpty())
         assertTrue(change.exists())
         assertFalse(keep.exists())
         assertTrue(File(out, keep.name).exists())
         assertContains(app.notice?.text.orEmpty(), "1 of 2")
+    }
+
+    @Test fun replacementWithMatchingNameTimeAndSizeIsNotTheSelectedPhoto() = library { platform, root ->
+        val path = platform.sampleFile("photo_124.jpg").copyTo(File(root, "same.jpg")).toPath()
+        val stamp = Files.getLastModifiedTime(path)
+        val app = Gallery(platform, Access.Full, Preferences(platform))
+        app.load()
+        val before = app.items.orEmpty().single()
+        app.select(before.uri)
+        app.show(Panel.Delete, listOf(before))
+        app.viewer = Viewer(listOf(before), 0)
+        assertNotNull(app.thumbnails.load(before))
+
+        val substitute = path.resolveSibling("swap.part")
+        Files.copy(path, substitute)
+        Files.setLastModifiedTime(substitute, stamp)
+        Files.move(substitute, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        val request = FileTask(FileAction.Rename, listOf(before), "moved.jpg")
+        val result = platform.actions.perform(request) {}
+        assertTrue(result.changed.isEmpty())
+        assertContains(result.error.orEmpty(), "changed")
+        assertTrue(Files.exists(path))
+        assertFalse(File(root, "moved.jpg").exists())
+        app.load()
+        val after = app.items.orEmpty().single()
+        assertEquals(before.uri, after.uri)
+        assertEquals(before.bytes, after.bytes)
+        assertEquals(before.changed, after.changed)
+        assertNotEquals(before.changeToken, after.changeToken)
+        assertNull(app.thumbnails.peek(after))
+        assertFalse(app.selecting)
+        assertNull(app.panel)
+        assertNull(app.viewer)
+    }
+
+    @Test fun hardLinksAndDanglingLinksAreNameCollisions() = library { platform, root ->
+        val path = platform.sampleFile("photo_106.jpg").copyTo(File(root, "img.jpg")).toPath()
+        val album = Files.createDirectory(root.toPath().resolve("album"))
+        val same = Files.createLink(album.resolve("img.jpg"), path)
+        val link = Files.createSymbolicLink(album.resolve("img (1).jpg"), album.resolve("missing"))
+        val twin = Files.createLink(path.resolveSibling("other.jpg"), path)
+        val chosen = platform.scan().single { it.uri == path.toFile().toURI().toASCIIString() }
+        val rename = platform.actions.perform(FileTask(FileAction.Rename, listOf(chosen), "other.jpg")) {}
+        assertTrue(rename.changed.isEmpty())
+        assertContains(rename.error.orEmpty(), "already contains")
+        assertTrue(Files.isSameFile(twin, path))
+        val result = platform.actions.perform(FileTask(FileAction.Move, listOf(chosen), album.toString())) {}
+        val moved = album.resolve("img (2).jpg")
+        assertEquals(moved.toFile().toURI().toASCIIString(), result.changed[chosen.uri])
+        assertFalse(Files.exists(path))
+        assertTrue(Files.isSymbolicLink(link))
+        assertTrue(Files.isSameFile(same, moved))
+        assertTrue(Files.isSameFile(twin, moved))
+    }
+
+    @Test fun replacingDestinationDuringBatchNeverRedirectsTheNextItem() = library { platform, root ->
+        val src = platform.sampleFile("photo_124.jpg")
+        repeat(2) { src.copyTo(File(root, "photo-$it.jpg")) }
+        val album = Files.createDirectories(root.toPath().resolve("Trips/Selected"))
+        val other = Files.createDirectories(root.parentFile.toPath().resolve("Outside/Selected"))
+        val files = platform.scan()
+        val task = FileTask(FileAction.Move, files, album.toString())
+        val parent = album.parent
+        val old = parent.resolveSibling("Old")
+        try {
+            val result = platform.actions.perform(task) { done ->
+                if (done == 1) {
+                    Files.move(parent, old)
+                    Files.createSymbolicLink(parent, other.parent)
+                }
+            }
+            assertEquals(setOf(files.first().uri), result.changed.keys)
+            assertTrue(Files.exists(old.resolve("Selected").resolve(files.first().name)))
+            assertTrue(other.toFile().listFiles().orEmpty().isEmpty())
+            assertContentEquals(src.readBytes(), File(root, files.last().name).readBytes())
+            val again = platform.actions.perform(FileTask(FileAction.Copy, listOf(files.last()), album.toString())) {}
+            assertTrue(again.changed.isEmpty())
+            assertTrue(other.toFile().listFiles().orEmpty().isEmpty())
+        } finally {
+            if (Files.isSymbolicLink(parent)) Files.delete(parent)
+        }
+    }
+
+    @Test fun simultaneousCopiesNeverReplaceAnExistingFile() = library { platform, root ->
+        val original = platform.sampleFile("photo_124.jpg").copyTo(File(root, "boat.jpg"))
+        val photo = platform.scan().single()
+        val album = File(root, "Output").apply { mkdir() }
+        val other = platform.sampleFile("photo_106.jpg").copyTo(File(album, "boat.jpg"))
+        val jobs = coroutineScope {
+            List(10) {
+                async(Dispatchers.IO) {
+                    platform.actions.perform(FileTask(FileAction.Copy, listOf(photo), album.path)) {}
+                }
+            }.awaitAll()
+        }
+        val paths = jobs.map { assertNotNull(it.changed[photo.uri]) }.toSet()
+        assertEquals(10, paths.size)
+        assertEquals(11, album.listFiles()?.size)
+        assertContentEquals(platform.sampleFile("photo_106.jpg").readBytes(), other.readBytes())
+        for (n in 1..10) assertContentEquals(original.readBytes(), File(album, "boat ($n).jpg").readBytes())
+    }
+
+    @Test fun movingAcrossFilesystemsVerifiesTheCopyAndKeepsCollisions() = library { platform, root ->
+        val ram = Path.of("/dev/shm")
+        if (!Files.isWritable(ram) || Files.getFileStore(ram) == Files.getFileStore(root.toPath())) return@library
+        val destination = Files.createTempDirectory(ram, "lilyflower-test").toFile()
+        try {
+            val original = platform.sampleFile("photo_124.jpg").copyTo(File(root, "boat.jpg"))
+            val photo = platform.scan().single()
+            val other = File(destination, "boat.jpg").apply { writeText("keep this") }
+            // Simulate a mount inside a library without scanning either parent.
+            val actions = LinuxFiles({ File("/") }, { null }, FileMedia())
+            val result = actions.perform(FileTask(FileAction.Move, listOf(photo), destination.path)) {}
+            val saved = File(destination, "boat (1).jpg")
+            assertEquals(saved.toURI().toASCIIString(), result.changed[photo.uri])
+            assertEquals("keep this", other.readText())
+            assertFalse(original.exists())
+            assertContentEquals(platform.sampleFile("photo_124.jpg").readBytes(), saved.readBytes())
+        } finally {
+            destination.deleteRecursively()
+        }
     }
 
     @Test fun selectionCanStartEmptyAndRangesUseTheCurrentOrder() = library { platform, _ ->
@@ -104,6 +230,30 @@ class FileActionsTest {
         assertEquals(setOf(files.first().uri), app.selected)
         app.select(files.first().uri)
         assertFalse(app.selecting)
+    }
+
+    @Test fun showInAlbumFindsTheSameTileAcrossDayHeadersAndSortOrders() = library { platform, _ ->
+        val app = Gallery(platform, Access.Sample, Preferences(platform))
+        app.load()
+        val files = app.items.orEmpty()
+        val target = files.last()
+        app.visit(Browser(searching = true, query = target.name))
+        app.select(target.uri)
+        app.show(Panel.Actions, listOf(target))
+        app.showInAlbum(target)
+        assertEquals(Browser(Section.Albums, target.folder), app.state)
+        assertEquals(target.uri, app.highlight)
+        assertFalse(app.selecting)
+        assertNull(app.panel)
+        val album = results(files, app.state, Order.Recent, emptySet())
+        val days = timeline(album)
+        val timeline = Listing(items = album, days = days)
+        assertTrue(days.size > 1)
+        assertEquals(album.lastIndex + days.size, timeline.tileIndex(target.uri))
+        assertEquals(1, Listing(items = album.reversed()).tileIndex(target.uri))
+        assertNull(timeline.tileIndex("missing"))
+        app.back {}
+        assertNull(app.highlight)
     }
 
     @Test fun stopBetweenFilesRetainsSelectionAndUpdatesMovedFavorites() = library { base, root ->

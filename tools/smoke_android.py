@@ -95,7 +95,10 @@ def find(label, timeout=30, *, consent=False, album_access=None):
                 text = node.get(key, "")
                 if text:
                     seen.append(text)
-                if text == label or text.startswith(label + ","):
+                # A MediaStore confirmation includes the same filename as
+                # the gallery. Wait until we're back in the app to match it.
+                in_gallery = not (consent or album_access) or node.get("package") == PACKAGE
+                if in_gallery and (text == label or text.startswith(label + ",")):
                     print(f"Found: {text}", flush=True)
                     return [int(v) for v in re.findall(r"\d+", node.get("bounds"))]
                 if text == "Close app" and node.get("package") == "android":
@@ -127,7 +130,7 @@ def launch():
 def install_fixtures():
     # Give the files neutral names: a description match must come from their pixels.
     root = "/sdcard/DCIM/LilyTest"
-    for folder in (root, "/sdcard/DCIM/Prints", "/sdcard/DCIM/Lilyflower"):
+    for folder in (root, "/sdcard/DCIM/Prints", "/sdcard/DCIM/Lilyflower", "/sdcard/DCIM/Highlights"):
         shell(f"test ! -e {folder}")
     shell("mkdir", "-p", root)
     for source, dest in [
@@ -253,7 +256,7 @@ def check_actions(sdk, receiver):
         find("1 selected")
         capture("trash")
         tap("Restore")
-        find("IMG_0001.jpg", consent=True)
+        find("Favorites", consent=True)
         tap("Favorites")
         find("IMG_0001.jpg")
         verify_file("LilyTest/IMG_0001.jpg", "photo_1025.jpg")
@@ -277,6 +280,55 @@ def check_actions(sdk, receiver):
     capture("edited")
     verify_file("LilyTest/IMG_0001.jpg", "photo_1025.jpg")
     shell("test -s /sdcard/DCIM/Lilyflower/IMG_0001-edited.jpg")
+    tap("Dismiss")
+    tap("Close viewer")
+
+    # Jump from a video into its album, then act on a photo and video together.
+    tap("Videos")
+    tap("VID_0004.mp4")
+    tap("More actions")
+    tap("Show in album")
+    find("LilyTest")
+    hold("VID_0004.mp4")
+    tap("IMG_0001.jpg")
+    find("2 selected")
+    tap("Selection details")
+    find("Video duration")
+    find("0:05")
+    capture("mixed-details")
+    tap("Dismiss")
+    if receiver:
+        check_share("*/*", "photo_1025.jpg", "flower.mp4")
+        hold("VID_0004.mp4")
+        tap("IMG_0001.jpg")
+    tap("Copy to album")
+    tap("New album")
+    find("Create a folder in DCIM.")
+    shell("input", "text", "Highlights")
+    tap("Copy")
+    find("Search gallery")
+    pair = [("IMG_0001.jpg", "photo_1025.jpg"), ("VID_0004.mp4", "flower.mp4")]
+    for name, source in pair:
+        verify_file(f"Highlights/{name}", source)
+    tap("Back to albums")
+    tap("Highlights")
+    tap("Select")
+    tap("Select all")
+    find("2 selected")
+    tap("Delete")
+    tap("Move to trash" if sdk >= 30 else "Delete permanently")
+    if sdk >= 30:
+        undo = find("Undo", consent=True)
+    else:
+        find("Search gallery", album_access="Highlights" if sdk == 29 else None)
+    for name, source in pair:
+        shell(f"test ! -e /sdcard/DCIM/Highlights/{name}")
+        verify_file(f"LilyTest/{name}", source)
+    if sdk >= 30:
+        tap_bounds(undo)
+        find("Highlights", consent=True)
+        for name, source in pair:
+            verify_file(f"Highlights/{name}", source)
 
 
 def smoke(apk, receiver=None):
@@ -284,9 +336,12 @@ def smoke(apk, receiver=None):
     assert not shell("pm", "list", "packages", PACKAGE), "Use a fresh device"
     sdk = int(shell("getprop", "ro.build.version.sdk"))
     print(f"Testing Android API {sdk}", flush=True)
-    adb("install", apk, timeout=120)
+    # Stage the large APK locally on older images. A streaming install can
+    # stall while the Android 7 package manager is still finishing first boot.
+    options = ("--no-streaming",) if sdk <= 28 else ()
+    adb("install", *options, apk, timeout=300)
     if receiver:
-        adb("install", receiver, timeout=60)
+        adb("install", *options, receiver, timeout=90)
     shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
     launch()
     find("Open my gallery")

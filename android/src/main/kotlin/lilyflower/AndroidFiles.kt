@@ -3,12 +3,16 @@ package lilyflower
 import android.Manifest.permission.WRITE_EXTERNAL_STORAGE
 import android.app.RecoverableSecurityException
 import android.content.ClipData
+import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
+import android.database.Cursor
 import android.graphics.Bitmap
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns as Columns
@@ -25,6 +29,17 @@ import kotlinx.coroutines.ensureActive
 
 internal class AndroidFiles(private val activity: MainActivity, private val platform: AndroidPlatform) : MediaActions {
     private val resolver = activity.contentResolver
+    private val checkedColumns = buildList {
+        add(Columns.SIZE)
+        add(Columns.DATE_MODIFIED)
+        add(Columns.DISPLAY_NAME)
+        if (Build.VERSION.SDK_INT >= 29) add(Columns.RELATIVE_PATH)
+        if (Build.VERSION.SDK_INT >= 30) {
+            add(Columns.GENERATION_MODIFIED)
+            add(Columns.IS_TRASHED)
+            add(Columns._ID)
+        }
+    }.toTypedArray()
     override val trash = Build.VERSION.SDK_INT >= 30
     override val canRestore = trash
     override val deleteNeedsFolder get() = Build.VERSION.SDK_INT == 29
@@ -126,11 +141,10 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
             try {
                 // Trash is applied by the system immediately after approval.
                 // Check the selection before handing it to the permission UI.
-                if (task.action == FileAction.Delete) {
-                    for (item in batch) {
-                        currentCoroutineContext().ensureActive()
-                        checkCurrent(item)
-                    }
+                if (task.action == FileAction.Delete &&
+                    trashMatches(batch, trashed = false, checkOriginal = true).size != batch.size
+                ) {
+                    throw FileProblem("A selected file changed or is unavailable. Refresh and try again.")
                 }
                 val uris = batch.map { it.uri.toUri() }
                 val request = if (trashRequest) {
@@ -140,9 +154,11 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
                 }
                 if (!activity.approve(request)) return FileResult(changed, cancelled = true)
                 if (trashRequest) {
-                    // RESULT_OK means MediaStore has already done the work.
-                    batch.forEach { changed[it.uri] = null }
-                    progress(changed.size)
+                    // Android applies the request itself. Only report items
+                    // whose new state we can confirm, even on partial success.
+                    val moved = trashMatches(batch, trashed = task.action == FileAction.Delete)
+                    for (uri in moved) changed[uri] = null
+                    progress(processed + batch.size)
                 } else {
                     val result = task.each({ progress(processed + it) }, batch) { item ->
                         checkCurrent(item)
@@ -164,13 +180,52 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
         return FileResult(changed)
     }
 
+    private fun Cursor.matches(item: Media): Boolean {
+        if (getLong(0) != item.bytes || getLong(1) * 1000 != item.changed) return false
+        val name = getString(2)
+        if (!name.isNullOrEmpty() && name != item.name) return false
+        if (Build.VERSION.SDK_INT >= 29) {
+            val folder = getString(3)
+            if (!folder.isNullOrBlank() && folder != item.folder) return false
+        }
+        return Build.VERSION.SDK_INT < 30 || (getLong(4) == item.changeToken && getInt(5) == 0)
+    }
+
     private fun checkCurrent(item: Media) {
-        val projection = arrayOf(Columns.SIZE, Columns.DATE_MODIFIED, Columns.DISPLAY_NAME)
-        val matches = resolver.query(item.uri.toUri(), projection, null, null, null)?.use {
-            it.moveToFirst() && it.getLong(0) == item.bytes && it.getLong(1) * 1000 == item.changed &&
-                (it.getString(2).isNullOrEmpty() || it.getString(2) == item.name)
+        val matches = resolver.query(item.uri.toUri(), checkedColumns, null, null, null)?.use {
+            it.moveToFirst() && it.matches(item)
         }
         if (matches != true) throw FileProblem("A selected file changed or is unavailable. Refresh and try again.")
+    }
+
+    /** Bound SQLite arguments and binder traffic even for Select all. */
+    @RequiresApi(30)
+    private suspend fun trashMatches(
+        files: List<Media>, trashed: Boolean, checkOriginal: Boolean = false,
+    ): Set<String> {
+        val found = HashSet<String>(files.size)
+        for ((video, group) in files.groupBy { it.video }) {
+            val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            for (chunk in group.chunked(400)) {
+                currentCoroutineContext().ensureActive()
+                val byId = chunk.associateBy { ContentUris.parseId(it.uri.toUri()) }
+                val args = Bundle().apply {
+                    putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                    putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${Columns._ID} IN (${byId.keys.joinToString { "?" }})")
+                    putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, byId.keys.map { it.toString() }.toTypedArray())
+                }
+                checkNotNull(resolver.query(collection, checkedColumns, args, null)).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val file = byId[cursor.getLong(6)] ?: continue
+                        if ((cursor.getInt(5) == 1) == trashed && (!checkOriginal || cursor.matches(file))) {
+                            found.add(file.uri)
+                        }
+                    }
+                }
+            }
+        }
+        return found
     }
 
     @RequiresApi(29)

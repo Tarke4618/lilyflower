@@ -41,6 +41,44 @@ fn vector(env: &JNIEnv, input: &JFloatArray) -> Result<Vec<f32>> {
     Ok(result)
 }
 
+// The JDK's Files.move on Unix can treat two hard links as a successful
+// no-op, and its existence check races a subsequent overwriting rename(2).
+// Let the filesystem decide atomically whether the name is still available.
+#[cfg(target_os = "linux")]
+#[no_mangle]
+pub extern "system" fn Java_lilyflower_LinuxMoves_rename(
+    env: JNIEnv,
+    _: JObject,
+    source: JString,
+    target: JString,
+) -> jint {
+    use std::{ffi::CString, io::Error};
+
+    bridge(env, |env| {
+        let from = CString::new(String::from(env.get_string(&source)?))?;
+        let to = CString::new(String::from(env.get_string(&target)?))?;
+        // SAFETY: Both paths are live, nul-terminated strings for this call.
+        let result = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                from.as_ptr(),
+                libc::AT_FDCWD,
+                to.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if result == 0 {
+            return Ok(0);
+        }
+        let error = Error::last_os_error();
+        match error.raw_os_error() {
+            Some(libc::EEXIST) => Ok(1),
+            Some(libc::EXDEV) => Ok(2),
+            _ => Err(error.into()),
+        }
+    })
+}
+
 // Close only the caller's cache: another library may already be in use.
 // Dropping SQLite's last connection checkpoints and removes the WAL.
 #[no_mangle]

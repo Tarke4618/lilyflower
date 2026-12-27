@@ -66,6 +66,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     var reindex by mutableIntStateOf(0)
         private set
     var state by mutableStateOf(Browser())
+    var highlight by mutableStateOf<String?>(null)
     private var picking by mutableStateOf(false)
     private var anchor: String? = null
     private var selection by mutableStateOf(emptySet<String>())
@@ -133,7 +134,15 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
 
     fun visit(browser: Browser) {
         selected = emptySet()
+        highlight = null
         state = browser
+    }
+
+    fun showInAlbum(file: Media) {
+        panel = null
+        viewer = null
+        visit(Browser(Section.Albums, file.folder))
+        highlight = file.uri
     }
 
     fun refreshLibrary() {
@@ -272,12 +281,12 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             val count = files.countLabel()
             val message = when {
                 changed.isEmpty() && result.cancelled -> return
-                result.error != null -> result.error
+                changed.isEmpty() && result.error != null -> result.error
                 changed.isEmpty() && action == FileAction.Delete && platform.desktop ->
                     "Couldn’t move to Trash. Check that the files and desktop trash service are available."
                 changed.isEmpty() -> "Couldn’t ${action.verb.lowercase()} $count. Check access, names and free space."
                 result.cancelled && changed.size < files.size -> "Stopped after ${changed.size} of ${files.size} items."
-                changed.size != files.size -> "${changed.size} of ${files.size} completed. Remaining items were kept."
+                changed.size != files.size -> "${changed.size} of ${files.size} completed. Check the remaining items."
                 action == FileAction.Copy -> "Copied $count"
                 action == FileAction.Edit -> "Saved edited copy in ${request.target.trimEnd('/').substringAfterLast('/')}"
                 action == FileAction.Move -> "Moved $count"
@@ -333,9 +342,15 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             if (update != null) {
                 val (snapshot, available) = update
                 if (available != null) {
-                    if (selected.isNotEmpty()) selected = selected.intersect(available.keys)
-                    else if (snapshot.isEmpty()) picking = false
-                    if (viewer?.items?.any { available[it.uri]?.revision != it.revision } == true) viewer = null
+                    // A newly scanned file can occupy an old URI. Do not carry
+                    // a selection, viewer or confirmation over to a replacement.
+                    val chosen = selected
+                    if (chosen.isNotEmpty()) {
+                        selected = previous.orEmpty().asSequence()
+                            .filter { it.uri in chosen && available[it.uri] == it }
+                            .map { it.uri }.toSet()
+                    } else if (snapshot.isEmpty()) picking = false
+                    if (viewer?.items?.any { available[it.uri] != it } == true) viewer = null
                     if (targets.any { available[it.uri] != it }) panel = null
                     thumbnails.retain(available)
                 }
@@ -435,7 +450,14 @@ class Listing(
     val visualFailure: Boolean = false,
     val days: List<DayGroup> = emptyList(),
     val folders: List<Album> = emptyList(),
-)
+) {
+    /** Grid positions include either a single sort label or a header per day. */
+    fun tileIndex(uri: String): Int? {
+        val index = items.indexOfFirst { it.uri == uri }
+        if (index < 0) return null
+        return index + if (days.isEmpty()) 1 else days.indexOfLast { it.start <= index } + 1
+    }
+}
 
 private fun listingFor(
     files: List<Media>, screen: Browser, order: Order, busy: Boolean, failed: Boolean,

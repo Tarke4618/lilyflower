@@ -67,6 +67,7 @@ application {
     applicationDistribution.from(linuxNatives) { into("lib") }
     applicationDistribution.from(rootProject.tasks.named("prepareModels")) { into("models") }
     applicationDistribution.from("../shared/licenses") { into("licenses") }
+    applicationDistribution.from("licenses") { into("licenses") }
     applicationDistribution.from("../LICENSE")
     applicationDistribution.from("../shared/sample") { into("sample") }
 }

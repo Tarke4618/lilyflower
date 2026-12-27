@@ -150,6 +150,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "libc"
+version = "0.2.191"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
 name = "libsqlite3-sys"
 version = "0.36.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -165,6 +171,7 @@ name = "lilyflower-core"
 version = "1.0.1"
 dependencies = [
  "jni",
+ "libc",
  "rusqlite",
  "unicode-general-category",
  "unicode-normalization",

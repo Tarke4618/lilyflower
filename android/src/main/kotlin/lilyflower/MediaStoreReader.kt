@@ -50,6 +50,7 @@ private suspend fun MainActivity.queryMedia(trash: Boolean, add: (Media, Long) -
         )
         if (video) projection.add(MediaStore.Video.Media.DURATION)
         projection.add(if (Build.VERSION.SDK_INT >= 29) Columns.RELATIVE_PATH else Columns.DATA)
+        if (Build.VERSION.SDK_INT >= 30) projection.add(Columns.GENERATION_MODIFIED)
         val cursor = if (trash && Build.VERSION.SDK_INT >= 30) {
             projection.add(Columns.DATE_EXPIRES)
             projection.add(Columns.IS_TRASHED)
@@ -83,6 +84,7 @@ private suspend fun MainActivity.queryMedia(trash: Boolean, add: (Media, Long) -
             val path = it.getColumnIndex(if (Build.VERSION.SDK_INT >= 29) Columns.RELATIVE_PATH else Columns.DATA)
             val trashed = if (trash && Build.VERSION.SDK_INT >= 30) it.getColumnIndexOrThrow(Columns.IS_TRASHED) else -1
             val expires = if (trash && Build.VERSION.SDK_INT >= 30) it.getColumnIndex(Columns.DATE_EXPIRES) else -1
+            val generation = if (Build.VERSION.SDK_INT >= 30) it.getColumnIndex(Columns.GENERATION_MODIFIED) else -1
             fun number(column: Int) = if (column >= 0 && !it.isNull(column)) it.getLong(column) else 0L
             fun text(column: Int) = if (column >= 0) it.getString(column).orEmpty() else ""
 
@@ -111,6 +113,7 @@ private suspend fun MainActivity.queryMedia(trash: Boolean, add: (Media, Long) -
                     labels.share(folder.ifBlank { text(bucket).ifBlank { label } }), video, timestamp,
                     source, changed, number(size), number(width).toInt(), number(height).toInt(),
                     number(duration), labels.share(text(mime)),
+                    changeToken = if (generation >= 0) number(generation) else null,
                 )
                 add(item, number(expires))
             }
