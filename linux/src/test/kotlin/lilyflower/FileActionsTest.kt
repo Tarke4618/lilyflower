@@ -84,6 +84,57 @@ class FileActionsTest {
         assertContains(app.notice?.text.orEmpty(), "1 of 2")
     }
 
+    @Test fun selectionCanStartEmptyAndRangesUseTheCurrentOrder() = library { platform, _ ->
+        val app = Gallery(platform, Access.Sample, Preferences(platform))
+        app.load()
+        val files = app.items.orEmpty()
+        app.startSelection()
+        assertTrue(app.selecting)
+        assertTrue(app.selected.isEmpty())
+        app.back { fail("Esc should only cancel selection") }
+        assertFalse(app.selecting)
+        app.select(files[5].uri)
+        app.selectRange(files, 2)
+        assertEquals(files.subList(2, 6).map { it.uri }.toSet(), app.selected)
+        app.selectRange(files.reversed(), files.lastIndex - 8)
+        assertEquals(files.subList(2, 9).map { it.uri }.toSet(), app.selected)
+        app.visit(Browser(Section.Favorites))
+        assertFalse(app.selecting)
+        app.selectRange(files, 0)
+        assertEquals(setOf(files.first().uri), app.selected)
+        app.select(files.first().uri)
+        assertFalse(app.selecting)
+    }
+
+    @Test fun stopBetweenFilesRetainsSelectionAndUpdatesMovedFavorites() = library { base, root ->
+        val platform = object : Platform by base {
+            override val actions = object : MediaActions by base.actions {
+                override suspend fun perform(task: FileTask, progress: (Int) -> Unit) =
+                    base.actions.perform(task) { done ->
+                        progress(done)
+                        if (done == 1) task.stop()
+                    }
+            }
+        }
+        val original = base.sampleFile("photo_124.jpg")
+        repeat(3) { original.copyTo(File(root, "$it.jpg")) }
+        val app = Gallery(platform, Access.Full, Preferences(platform))
+        app.load()
+        val batch = app.items.orEmpty()
+        app.selectAll(batch)
+        app.toggleFavorites(app.selected)
+        val out = File(root, "Selected")
+        app.runChange(FileAction.Move, batch, out.path)
+        val moved = File(out, batch.first().name)
+        assertContentEquals(original.readBytes(), moved.readBytes())
+        assertFalse(File(root, moved.name).exists())
+        assertEquals(1, out.listFiles()?.size)
+        assertEquals(1, app.processed)
+        assertEquals(batch.drop(1).map { it.uri }.toSet(), app.selected)
+        assertEquals(app.selected + moved.toURI().toASCIIString(), app.favorites)
+        assertContains(app.notice?.text.orEmpty(), "Stopped after 1 of 3")
+    }
+
     @Test fun photoEditorRotatesFlipsAndCropsIntoSeparateCopies() = library { platform, root ->
         val original = File(root, "pic.png")
         val input = BufferedImage(13, 7, BufferedImage.TYPE_INT_ARGB)

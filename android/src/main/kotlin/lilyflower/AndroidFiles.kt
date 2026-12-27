@@ -27,6 +27,10 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
     private val resolver = activity.contentResolver
     override val trash = Build.VERSION.SDK_INT >= 30
     override val canRestore = trash
+    override val deleteNeedsFolder get() = Build.VERSION.SDK_INT == 29
+
+    override suspend fun trashed(): List<TrashedMedia> =
+        if (Build.VERSION.SDK_INT >= 30) activity.readTrash() else emptyList()
 
     private fun shareUri(item: Media): Uri = if (item.sample) {
         FileProvider.getUriForFile(activity, "${activity.packageName}.samples", File(URI(item.uri)))
@@ -85,6 +89,9 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
         }
         if (action == FileAction.Rename) require(target.suffix() == files.single().name.suffix())
         if (Build.VERSION.SDK_INT >= 30 && !creating) return scoped(task, progress)
+        if (Build.VERSION.SDK_INT == 29 && action == FileAction.Delete) {
+            return activity.deleteOnAndroid10(task, progress, ::checkCurrent)
+        }
         if (Build.VERSION.SDK_INT <= 28 && !activity.granted(WRITE_EXTERNAL_STORAGE) && !activity.approve()) {
             return FileResult(cancelled = true)
         }
@@ -115,6 +122,7 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
         // Android 16 limits MediaStore consent requests to 2,000 URIs.
         for (batch in task.files.chunked(2000)) {
             currentCoroutineContext().ensureActive()
+            if (task.stopRequested) return FileResult(changed, cancelled = true)
             try {
                 // Trash is applied by the system immediately after approval.
                 // Check the selection before handing it to the permission UI.
@@ -136,11 +144,12 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
                     batch.forEach { changed[it.uri] = null }
                     progress(changed.size)
                 } else {
-                    val result = task.copy(files = batch).each({ progress(processed + it) }) { item ->
+                    val result = task.each({ progress(processed + it) }, batch) { item ->
                         checkCurrent(item)
                         update(task, item)
                     }
                     changed.putAll(result.changed)
+                    if (result.cancelled) return FileResult(changed, cancelled = true)
                     if (changed.isEmpty() && result.error != null) return result
                 }
                 processed += batch.size
@@ -167,10 +176,6 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
     @RequiresApi(29)
     private fun update(task: FileTask, item: Media): String? {
         val uri = item.uri.toUri()
-        if (task.action == FileAction.Delete) {
-            check(resolver.delete(uri, null, null) == 1)
-            return null
-        }
         val values = ContentValues()
         when (task.action) {
             FileAction.Move -> values.put(Columns.RELATIVE_PATH, task.target)

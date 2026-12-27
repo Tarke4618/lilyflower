@@ -201,7 +201,8 @@ internal fun DeletePanel(app: Gallery) {
     Text(when {
         app.sample -> "Only the sample gallery changes. Restore removed samples in Settings."
         trash && app.platform.desktop -> "The selected files will leave this folder. Restore them from your desktop’s Trash."
-        trash -> "Android will ask for confirmation. You can undo this here or restore the files from your device’s trash."
+        trash -> "Android will ask for confirmation. Use Undo here or restore the files later in Settings → Trash."
+        app.platform.actions.deleteNeedsFolder -> "This permanently deletes the selected files. It can’t be undone. If Android asks, allow temporary access to each containing folder."
         else -> "These files will be permanently deleted from this device. This can’t be undone."
     }, style = type.bodyMedium, color = ink.onSurfaceVariant)
     ConfirmRow(app, verb) { app.submit(FileTask(FileAction.Delete, app.targets)) }
@@ -308,6 +309,7 @@ internal fun DestinationPanel(app: Gallery, move: Boolean) {
 @Composable
 internal fun TaskProgress(app: Gallery, task: FileTask) {
     var show by remember(task) { mutableStateOf(false) }
+    var stopping by remember(task) { mutableStateOf(false) }
     LaunchedEffect(task) { delay(300); show = true }
     // Block taps immediately, without flashing a dialog for fast operations.
     if (!show) {
@@ -319,6 +321,20 @@ internal fun TaskProgress(app: Gallery, task: FileTask) {
                 Spacer(Modifier.height(16.dp))
                 if (app.processed == 0) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else LinearProgressIndicator({ app.processed.toFloat() / task.files.size }, Modifier.fillMaxWidth())
+                // MediaStore handles a whole trash request itself. Its own
+                // prompt is the last point at which that batch can be stopped.
+                val systemBatch = app.platform.actions.canRestore &&
+                    (task.action == FileAction.Delete || task.action == FileAction.Restore)
+                if (task.files.size > 1 && !systemBatch) {
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${app.processed} of ${task.files.size}", Modifier.weight(1f),
+                            style = type.bodySmall, color = ink.onSurfaceVariant)
+                        TextButton({ task.stop(); stopping = true },
+                            enabled = !stopping && app.processed < task.files.lastIndex) {
+                            Text(if (stopping) "Stopping…" else "Stop after this file")
+                        }
+                    }
+                }
             }
         }
     }

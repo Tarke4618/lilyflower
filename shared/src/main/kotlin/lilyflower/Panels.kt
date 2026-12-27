@@ -18,6 +18,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.composables.icons.lucide.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -41,6 +42,7 @@ fun PanelHost(app: Gallery, exitSample: () -> Unit) {
                     Panel.Edit -> EditPanel(app)
                     Panel.Copy, Panel.Move -> DestinationPanel(app, panel == Panel.Move)
                     Panel.Delete -> DeletePanel(app)
+                    Panel.Trash -> TrashPanel(app)
                 }
             }
         }
@@ -125,6 +127,18 @@ private fun SettingsPanel(app: Gallery, exitSample: () -> Unit) {
         Setting(Lucide.RefreshCw, "Refresh library") {
             app.refreshLibrary()
             app.panel = null
+        }
+        if (app.platform.actions.canRestore) {
+            Setting(Lucide.Trash2, "Trash", "Restore photos and videos from this device") { app.panel = Panel.Trash }
+        } else if (app.platform.desktop && app.platform.actions.trash) {
+            val scope = rememberCoroutineScope()
+            Setting(Lucide.Trash2, "Open desktop Trash", "Restore files in your file manager") {
+                scope.launch {
+                    val opened = withContext(Dispatchers.IO) { app.platform.actions.openDesktopTrash() }
+                    app.panel = null
+                    if (!opened) app.notice = Notice("Open Trash in your file manager to restore files.")
+                }
+            }
         }
     }
     HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.outlineVariant)

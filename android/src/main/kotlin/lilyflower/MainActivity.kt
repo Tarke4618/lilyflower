@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -46,6 +47,23 @@ class MainActivity : ComponentActivity() {
     }
     private val mediaConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         approval?.complete(it.resultCode == RESULT_OK)
+    }
+    private var folderRequest: CompletableDeferred<Uri?>? = null
+    private val folderConsent = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        folderRequest?.complete(it)
+    }
+
+    /** Android 10 only. The grant is temporary; never persist folder access. */
+    internal suspend fun approveFolder(initial: Uri) = withContext(Dispatchers.Main.immediate) {
+        check(Build.VERSION.SDK_INT == 29 && folderRequest == null)
+        val result = CompletableDeferred<Uri?>()
+        folderRequest = result
+        try {
+            folderConsent.launch(initial)
+            result.await()
+        } finally {
+            folderRequest = null
+        }
     }
 
     /** Only file actions request write access. Browsing never needs it. */

@@ -3,6 +3,7 @@ package lilyflower
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.time.LocalDate
 
 enum class ExternalAction { Share, Open, Edit, SetAs, ShowFolder, CopyFiles, CopyPaths, Email }
 
@@ -23,6 +24,12 @@ data class FileTask(
         require((action == FileAction.Edit) == (edit != null))
         if (edit != null) require(files.size == 1 && !files.first().video)
     }
+
+    // Finish the current file, then return the completed subset. Cancelling the
+    // coroutine itself would also discard the URI changes needed by favorites.
+    @Volatile var stopRequested = false
+        private set
+    fun stop() { stopRequested = true }
 }
 
 /** A missing entry is a failure, a null value is a successful removal. */
@@ -32,9 +39,14 @@ data class FileResult(
     val error: String? = null,
 )
 
+data class TrashedMedia(val file: Media, val expires: LocalDate?)
+
 interface MediaActions {
     val trash: Boolean
     val canRestore: Boolean get() = false
+    val deleteNeedsFolder: Boolean get() = false
+    suspend fun trashed(): List<TrashedMedia> = emptyList()
+    suspend fun openDesktopTrash(): Boolean = false
 
     /** These methods run on the UI thread and may present a system chooser. */
     fun launch(action: ExternalAction, files: List<Media>): Boolean
@@ -49,11 +61,14 @@ interface MediaActions {
 internal class Declined : Exception()
 internal class FileProblem(val explanation: String) : Exception(explanation)
 
-internal suspend fun FileTask.each(progress: (Int) -> Unit, change: suspend (Media) -> String?): FileResult {
+internal suspend fun FileTask.each(
+    progress: (Int) -> Unit, batch: List<Media> = files, change: suspend (Media) -> String?,
+): FileResult {
     val changed = linkedMapOf<String, String?>()
     var problem: String? = null
-    for ((i, item) in files.withIndex()) {
+    for ((i, item) in batch.withIndex()) {
         currentCoroutineContext().ensureActive()
+        if (stopRequested) return FileResult(changed, cancelled = true)
         try {
             val result = change(item)
             changed[item.uri] = result

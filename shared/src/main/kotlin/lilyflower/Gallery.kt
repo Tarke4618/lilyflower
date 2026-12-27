@@ -14,7 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
-enum class Panel { Settings, Layout, Details, Filters, Actions, Share, Delete, Rename, Copy, Move, Edit }
+enum class Panel { Settings, Layout, Details, Filters, Actions, Share, Delete, Rename, Copy, Move, Edit, Trash }
 class Viewer(val items: List<Media>, val start: Int, val slideshow: Boolean = false)
 
 class Preferences(private val platform: Platform) {
@@ -66,7 +66,17 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     var reindex by mutableIntStateOf(0)
         private set
     var state by mutableStateOf(Browser())
-    var selected by mutableStateOf(emptySet<String>())
+    private var picking by mutableStateOf(false)
+    private var anchor: String? = null
+    private var selection by mutableStateOf(emptySet<String>())
+    val selecting get() = picking || selection.isNotEmpty()
+    var selected: Set<String>
+        get() = selection
+        set(value) {
+            picking = false
+            if (anchor !in value) anchor = null
+            selection = value
+        }
     var viewer by mutableStateOf<Viewer?>(null)
     var targets by mutableStateOf(emptyList<Media>())
         private set
@@ -96,11 +106,28 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         platform.save(favoriteKey, favorites.joinToString("\n"))
     }
 
+    fun startSelection() {
+        if (selection.isEmpty()) picking = true
+    }
+
     fun select(uri: String) {
         selected = if (uri in selected) selected - uri else selected + uri
+        if (uri in selected) anchor = uri
+    }
+
+    /** Resolve the anchor against the current sort order, even after a refresh. */
+    fun selectRange(files: List<Media>, end: Int) {
+        val first = anchor?.let { start -> files.indexOfFirst { it.uri == start } } ?: -1
+        if (first == -1) {
+            select(files[end].uri)
+            return
+        }
+        val range = minOf(first, end)..maxOf(first, end)
+        selected = selected + range.map { files[it].uri }
     }
 
     fun selectAll(files: List<Media>) {
+        anchor = null
         selected = files.mapTo(HashSet(files.size)) { it.uri }
     }
 
@@ -249,6 +276,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 changed.isEmpty() && action == FileAction.Delete && platform.desktop ->
                     "Couldn’t move to Trash. Check that the files and desktop trash service are available."
                 changed.isEmpty() -> "Couldn’t ${action.verb.lowercase()} $count. Check access, names and free space."
+                result.cancelled && changed.size < files.size -> "Stopped after ${changed.size} of ${files.size} items."
                 changed.size != files.size -> "${changed.size} of ${files.size} completed. Remaining items were kept."
                 action == FileAction.Copy -> "Copied $count"
                 action == FileAction.Edit -> "Saved edited copy in ${request.target.trimEnd('/').substringAfterLast('/')}"
@@ -270,14 +298,14 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         }
     }
 
-    val canBack get() = task != null || panel != null || viewer != null || selected.isNotEmpty() || state != Browser() || sample
+    val canBack get() = task != null || panel != null || viewer != null || selecting || state != Browser() || sample
 
     fun back(exitSample: () -> Unit) {
         when {
             task != null -> return
             panel != null -> panel = null
             viewer != null -> viewer = null
-            selected.isNotEmpty() -> selected = emptySet()
+            selecting -> selected = emptySet()
             state.searching -> visit(Browser(state.section, state.album))
             state.album != null -> visit(Browser(Section.Albums))
             state != Browser() -> visit(Browser())
@@ -305,7 +333,8 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             if (update != null) {
                 val (snapshot, available) = update
                 if (available != null) {
-                    selected = selected.intersect(available.keys)
+                    if (selected.isNotEmpty()) selected = selected.intersect(available.keys)
+                    else if (snapshot.isEmpty()) picking = false
                     if (viewer?.items?.any { available[it.uri]?.revision != it.revision } == true) viewer = null
                     if (targets.any { available[it.uri] != it }) panel = null
                     thumbnails.retain(available)
@@ -393,7 +422,7 @@ fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamp
                 }
                 SnackbarHost(app.messages, Modifier.align(Alignment.BottomCenter)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .padding(bottom = if (app.viewer != null || app.selected.isNotEmpty() ||
+                    .padding(bottom = if (app.viewer != null || app.selecting ||
                         (!platform.desktop && !app.state.searching)) 76.dp else 0.dp))
             }
         }

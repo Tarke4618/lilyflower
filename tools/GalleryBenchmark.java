@@ -85,6 +85,21 @@ class GalleryBenchmark {
                 elapsed(i == 0 ? "New description" : "Repeated description", t, labels.size());
             }
             measureIndex(data, query);
+            // Decode uncached thumbnails, independently of search and grid caching.
+            t = System.nanoTime();
+            for (int pass = 0; pass < 3; pass++) {
+                int photos = 0;
+                for (var item : sample) {
+                    if (item.getVideo()) continue;
+                    var preview = platform.decode(item, 336, false);
+                    if (preview == null || Math.max(preview.getWidth(), preview.getHeight()) != 336) {
+                        throw new AssertionError("Invalid preview for " + item.getName());
+                    }
+                    photos++;
+                }
+                if (photos != 15) throw new AssertionError("Missing sample photos");
+            }
+            elapsed("Decode 15 JPEGs", t, 3);
         } finally {
             kotlin.io.FilesKt.deleteRecursively(dir);
         }

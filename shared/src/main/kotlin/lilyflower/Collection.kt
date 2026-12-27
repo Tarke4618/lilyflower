@@ -16,8 +16,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -60,7 +64,7 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
             if (visible.size == app.selected.size) visible else app.items.orEmpty().filter { it.uri in app.selected }
         }
     }
-    if (app.platform.desktop && (!screen.searching || selected.isNotEmpty()) &&
+    if (app.platform.desktop && (!screen.searching || app.selecting) &&
         app.viewer == null && app.panel == null && app.task == null
     ) {
         app.platform.Shortcuts { key ->
@@ -77,7 +81,7 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
                     app.launch(if (key.isShiftPressed) ExternalAction.CopyPaths else ExternalAction.CopyFiles, selected)
                     true
                 }
-                app.selected.isNotEmpty() -> false
+                app.selecting -> false
                 key.isCtrlPressed && key.key == Key.F -> { app.visit(screen.copy(searching = true)); true }
                 key.isCtrlPressed && key.key == Key.R -> { app.refreshLibrary(); true }
                 else -> false
@@ -95,9 +99,9 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
             if (wide) Sidebar(app, exitSample)
             Column(Modifier.weight(1f)) {
                 when {
-                    app.selected.isNotEmpty() -> SelectionBar(app, space, listing.items, selected)
+                    app.selecting -> SelectionBar(app, space, listing.items, selected)
                     screen.searching -> SearchHeader(app, listing, space)
-                    else -> Header(app, wide, space, exitSample)
+                    else -> Header(app, wide, space, !folders && listing.items.isNotEmpty(), exitSample)
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val videos = screen.section == Section.Videos && !screen.searching
@@ -135,7 +139,7 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
                         }
                     }
                 }
-                if (app.selected.isNotEmpty()) ActionStrip(app, selected, viewer = false)
+                if (app.selecting) ActionStrip(app, selected, viewer = false)
                 else if (!wide && !screen.searching) BottomTabs(app)
             }
         }
@@ -227,7 +231,7 @@ private fun BottomTabs(app: Gallery) {
 }
 
 @Composable
-private fun Header(app: Gallery, wide: Boolean, space: Dp, exitSample: () -> Unit) {
+private fun Header(app: Gallery, wide: Boolean, space: Dp, canSelect: Boolean, exitSample: () -> Unit) {
     val album = app.state.album
     val files = app.items
     val title = remember(files, album) { album?.let { files?.find { it.folder == album }?.album } }
@@ -247,11 +251,16 @@ private fun Header(app: Gallery, wide: Boolean, space: Dp, exitSample: () -> Uni
             if (wide) {
                 Box(Modifier.widthIn(max = 480.dp).weight(1.45f)) { SearchButton(app, wide = true) }
                 Spacer(Modifier.width(8.dp))
+                if (canSelect) TextButton(app::startSelection) { Text("Select") }
                 Action(Lucide.SlidersHorizontal, "View options", background = ink.surfaceContainer) {
                     app.panel = Panel.Layout
                 }
             } else {
                 if (app.sample) SampleBadge(exitSample)
+                if (canSelect) {
+                    if (app.sample) Action(Lucide.CircleCheckBig, "Select", onClick = app::startSelection)
+                    else TextButton(app::startSelection) { Text("Select") }
+                }
                 Action(Lucide.Settings, "Settings") { app.panel = Panel.Settings }
             }
         }
@@ -302,7 +311,7 @@ private fun SelectionBar(app: Gallery, space: Dp, items: List<Media>, selected: 
         verticalAlignment = Alignment.CenterVertically) {
         Action(Lucide.X, "Cancel selection") { app.selected = emptySet() }
         Column(Modifier.weight(1f).padding(start = 4.dp)) {
-            Text("${app.selected.size} selected", style = type.titleMedium,
+            Text(if (app.selected.isEmpty()) "Select items" else "${app.selected.size} selected", style = type.titleMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             val total = remember(selected) { selected.sumOf { it.bytes } }
             if (total > 0) Text(fileSize(total), style = type.bodySmall, color = ink.onSurfaceVariant)
@@ -310,7 +319,7 @@ private fun SelectionBar(app: Gallery, space: Dp, items: List<Media>, selected: 
         if (items.size > app.selected.size) {
             TextButton({ app.selectAll(items) }) { Text("Select all") }
         }
-        Action(Lucide.Info, "Selection details") { app.show(Panel.Details, selected) }
+        if (selected.isNotEmpty()) Action(Lucide.Info, "Selection details") { app.show(Panel.Details, selected) }
     }
 }
 
@@ -355,6 +364,7 @@ private fun MediaGrid(
                     GroupLabel(
                         if (state.searching) "Results" else app.prefs.order.label, itemCount(files.size),
                         Modifier.padding(horizontal = space - margin, vertical = 10.dp),
+                        if (state.searching && !app.selecting) app::startSelection else null,
                     )
                 }
                 items(files.size, key = { files[it].uri }, contentType = { "tile" }) { i ->
@@ -413,10 +423,11 @@ private fun EmptyCollection(app: Gallery) {
 }
 
 @Composable
-private fun GroupLabel(title: String, caption: String, modifier: Modifier = Modifier) {
+private fun GroupLabel(title: String, caption: String, modifier: Modifier, select: (() -> Unit)?) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), style = type.headlineSmall)
         Text(caption, style = type.bodySmall, color = ink.onSurfaceVariant)
+        if (select != null) TextButton(select) { Text("Select") }
     }
 }
 
@@ -440,7 +451,7 @@ private fun DayHeader(app: Gallery, group: DayGroup, files: List<Media>, inset: 
             Text(subtitle, Modifier.weight(1f).padding(start = 10.dp, top = 4.dp),
                 color = ink.onSurfaceVariant, style = type.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else Spacer(Modifier.weight(1f))
-        if (app.selected.isEmpty()) {
+        if (!app.selecting) {
             Text(itemCount(group.size, noun), style = type.bodySmall, color = ink.onSurfaceVariant)
         } else {
             Action(if (all) Lucide.CircleCheck else Lucide.Circle, if (all) "Deselect day" else "Select day",
@@ -457,19 +468,24 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
     val file = files[index]
     val active = file.uri in app.selected
     val starred = file.uri in app.favorites
-    val selecting = app.selected.isNotEmpty()
+    val selecting = app.selecting
     val hover = if (app.platform.desktop) remember { MutableInteractionSource() } else null
     val hovered = hover != null && hover.collectIsHoveredAsState().value && !selecting
     val radius = RoundedCornerShape(if (landscape) 14.dp else 9.dp)
     Column(Modifier.fillMaxWidth().clip(radius)
-        .then(if (hover != null) Modifier.hoverable(hover).pointerInput(file.uri) {
+        .then(if (hover != null) Modifier.hoverable(hover).pointerInput(file.uri, files, index) {
             awaitPointerEventScope {
                 while (true) {
-                    val event = awaitPointerEvent()
-                    if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                        app.select(file.uri)
-                        event.changes.forEach { it.consume() }
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.type != PointerEventType.Press) continue
+                    val mods = event.keyboardModifiers
+                    when {
+                        event.buttons.isSecondaryPressed -> app.select(file.uri)
+                        event.buttons.isPrimaryPressed && mods.isShiftPressed -> app.selectRange(files, index)
+                        event.buttons.isPrimaryPressed && mods.isCtrlPressed -> app.select(file.uri)
+                        else -> continue
                     }
+                    event.changes.forEach { it.consume() }
                 }
             }
         } else Modifier)

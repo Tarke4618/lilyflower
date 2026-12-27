@@ -33,6 +33,12 @@ internal class LinuxFiles(
 ) : MediaActions {
     override val trash = true
 
+    override suspend fun openDesktopTrash(): Boolean = try {
+        gio("open", "trash:///")
+    } catch (_: java.io.IOException) {
+        false
+    }
+
     fun open(file: File) = runCatching {
         if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
             Desktop.getDesktop().open(file)
@@ -181,10 +187,14 @@ internal class LinuxFiles(
         }
         // GIO follows the freedesktop trash spec, including removable drives.
         // A missing or unsupported trash service must never cause a hard delete.
-        val process = ProcessBuilder("gio", "trash", "--", path.toString())
+        check(gio("trash", "--", path.toString()))
+    }
+
+    private fun gio(vararg args: String): Boolean {
+        val process = ProcessBuilder("gio", *args)
             .redirectError(ProcessBuilder.Redirect.DISCARD).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
         try {
-            check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0)
+            return process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0
         } finally {
             if (process.isAlive) process.destroyForcibly()
         }

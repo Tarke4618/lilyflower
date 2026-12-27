@@ -46,7 +46,7 @@ def tap_bounds(bounds):
     shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
-def find(label, timeout=30, *, consent=False):
+def find(label, timeout=30, *, consent=False, album_access=None):
     deadline = time.monotonic() + timeout
     seen = []
     restarted_launcher = False
@@ -64,6 +64,21 @@ def find(label, timeout=30, *, consent=False):
         seen = []
         close_launcher = None
         for node in nodes:
+            # Android 10 needs a temporary DocumentsUI grant for other apps'
+            # files. Only approve the named disposable album and its follow-up
+            # confirmation. Never grant access to a parent folder or volume.
+            if album_access and node.get("package") in ("com.android.documentsui", "com.google.android.documentsui") \
+                    and node.get("resource-id") == "android:id/button1":
+                text = node.get("text", "").casefold()
+                if text == f'allow access to "{album_access.casefold()}"':
+                    capture("album-permission")
+                    tap_bounds([int(v) for v in re.findall(r"\d+", node.get("bounds"))])
+                    break
+                if text == "allow" and f'"{album_access}"' in xml.replace("&quot;", '"') and "Lilyflower" in xml:
+                    print("Approving temporary album access:", album_access, flush=True)
+                    tap_bounds([int(v) for v in re.findall(r"\d+", node.get("bounds"))])
+                    album_access = None
+                    break
             # AOSP may grant a request for app-owned files immediately. Only
             # accept a system permission button during the explicit action
             # under test, never an unrelated dialog or a gallery confirmation.
@@ -140,9 +155,12 @@ def verify_file(path, source):
 
 
 def check_actions(sdk, receiver):
-    hold("IMG_0002.jpg")
+    tap("Select")
+    find("Select items")
+    tap("IMG_0002.jpg")
     tap("IMG_0003.jpg")
     find("2 selected")
+    capture("selected-files")
     tap("Selection details")
     find("Earliest")
     capture("selection-details")
@@ -203,7 +221,7 @@ def check_actions(sdk, receiver):
     if sdk >= 30:
         undo = find("Undo", consent=True)
     else:
-        find("Search gallery", consent=sdk == 29)
+        find("Search gallery", album_access="Prints" if sdk == 29 else None)
     for name in ("Summit.jpg", "IMG_0002.jpg", "IMG_0003.jpg"):
         shell(f"test ! -e /sdcard/DCIM/Prints/{name}")
     if sdk >= 30:
@@ -217,6 +235,28 @@ def check_actions(sdk, receiver):
     tap("Settings")
     find(f"{7 if sdk >= 30 else 4} items indexed on this device", timeout=90)
     tap("Dismiss")
+
+    if sdk >= 30:
+        # Restore a favorite after restarting, without the transient Undo button.
+        tap("Photos")
+        tap("IMG_0001.jpg")
+        tap("Delete")
+        tap("Move to trash")
+        find("Undo", consent=True)
+        shell("test ! -e /sdcard/DCIM/LilyTest/IMG_0001.jpg")
+        shell("am", "force-stop", PACKAGE)
+        launch()
+        tap("Settings")
+        tap("Trash")
+        find("IMG_0001.jpg")
+        tap("Select all")
+        find("1 selected")
+        capture("trash")
+        tap("Restore")
+        find("IMG_0001.jpg", consent=True)
+        tap("Favorites")
+        find("IMG_0001.jpg")
+        verify_file("LilyTest/IMG_0001.jpg", "photo_1025.jpg")
 
     # Exercise the offline editor through the viewer. Inspect the newly
     # encoded file and verify the unmodified source independently.
