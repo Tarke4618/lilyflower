@@ -39,9 +39,15 @@ def video_pixels():
     return values
 
 
+def tap_bounds(bounds):
+    x1, y1, x2, y2 = bounds
+    shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+
 def find(label, timeout=30):
     deadline = time.monotonic() + timeout
     seen = []
+    launcher_retries = 0
     while time.monotonic() < deadline:
         if not shell("pidof", PACKAGE):
             raise RuntimeError("Lilyflower exited")
@@ -54,6 +60,7 @@ def find(label, timeout=30):
         except (subprocess.CalledProcessError, ET.ParseError):
             continue
         seen = []
+        wait_button = None
         for node in nodes:
             for key in ("text", "content-desc"):
                 text = node.get(key, "")
@@ -62,12 +69,19 @@ def find(label, timeout=30):
                 if text == label or text.startswith(label + ","):
                     print(f"Found: {text}", flush=True)
                     return [int(v) for v in re.findall(r"\d+", node.get("bounds"))]
+                if text == "Wait" and node.get("package") == "android":
+                    wait_button = [int(v) for v in re.findall(r"\d+", node.get("bounds"))]
+        # Pixel Launcher occasionally stalls on a clean emulator boot. Only
+        # dismiss that system dialog; a hung Lilyflower must fail the test.
+        if "Pixel Launcher isn't responding" in seen and wait_button and launcher_retries < 2:
+            print("Waiting for Pixel Launcher to finish booting", flush=True)
+            tap_bounds(wait_button)
+            launcher_retries += 1
     raise AssertionError(f"Missing {label!r}; visible labels: {seen}")
 
 
 def tap(label):
-    x1, y1, x2, y2 = find(label)
-    shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    tap_bounds(find(label))
 
 
 def hold(label):
@@ -199,6 +213,12 @@ def smoke(apk):
     tap("Photos")
     find("IMG_0005.jpg")
     capture("refreshed")
+    tap("Settings")
+    find("5 items indexed on this device", timeout=90)
+    tap("Charcoal")
+    tap("Dismiss")
+    find("IMG_0005.jpg")
+    capture("charcoal")
     print("Android smoke test passed")
 
 

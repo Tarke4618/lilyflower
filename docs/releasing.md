@@ -21,7 +21,7 @@ To verify a downloaded release, place the three downloads beside `SHA256SUMS`, r
 
 ## Search model updates
 
-`tools/models.py` verifies the source ONNX and byte-pair merge data before exporting `image.onnx`, `text.onnx` and `tokens.zip`. These three files belong together. The text encoder takes `token_rows`, the exact vocabulary rows formerly gathered inside the graph. The build checks that every compressed page round-trips to the original bytes.
+`tools/models.py` verifies the source ONNX and byte-pair merge data before exporting `image.onnx`, `text.onnx` and `tokens.zip`. The text encoder takes `token_rows`, the exact vocabulary rows formerly gathered inside the graph. The build checks that every compressed page round-trips to the original bytes. Linux ships the ZIP alongside the encoders. Android puts the pages directly in `assets/tokens/` so the app can read them without writing the entire vocabulary to disk. `tools/check_models.py` checks the encoders and all 772 pages across packages.
 
 The 1.0.1 cache uses SQLite `user_version=2` inside the existing `*-v1.db` files. The change is compatible with the 1.0 model: the first open packs old embeddings in a transaction and reclaims free pages. A downgrade to 1.0 requires clearing the visual index files while the app is closed. Preferences and favorites are separate.
 

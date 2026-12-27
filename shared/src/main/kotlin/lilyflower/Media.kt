@@ -98,6 +98,7 @@ interface Platform {
     suspend fun scan(): List<Media>
     fun sampleFile(name: String): File
     fun modelFile(name: String): File
+    fun tokenPages(): TokenPages = ArchivedPages(modelFile("tokens.zip"))
     fun decode(item: Media, edge: Int, full: Boolean): ImageBitmap?
     fun details(item: Media): Map<String, String>
     fun send(items: List<Media>): Boolean

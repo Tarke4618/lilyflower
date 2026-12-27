@@ -137,7 +137,7 @@ private fun SettingsPanel(app: Gallery, exitSample: () -> Unit) {
     Text("TinyCLIP analyzes photos and video previews while the app is open. Turning this off clears the visual index. Your originals are never changed.",
         style = type.bodySmall, color = ink.onSurfaceVariant)
     if (prefs.visual && (app.progress.error || app.progress.failed > 0)) {
-        TextButton({ app.reindex++ }) { Text("Retry indexing") }
+        TextButton(app::retryIndex) { Text("Retry indexing") }
     }
     HorizontalDivider(Modifier.padding(vertical = 20.dp), color = ink.outlineVariant)
     Row(verticalAlignment = Alignment.CenterVertically) {

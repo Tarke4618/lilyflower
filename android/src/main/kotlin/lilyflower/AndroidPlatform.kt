@@ -3,6 +3,7 @@ package lilyflower
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -94,6 +95,9 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
 
     override fun sampleFile(name: String) = asset(File(activity.cacheDir, "sample-v1"), name)
     override fun modelFile(name: String) = asset(File(data, "tinyclip-737108a"), name)
+    override fun tokenPages() = TokenPages { page ->
+        activity.assets.open("tokens/$page.z", AssetManager.ACCESS_STREAMING)
+    }
 
     override fun decode(item: Media, edge: Int, full: Boolean): ImageBitmap? {
         val uri = item.uri.toUri()

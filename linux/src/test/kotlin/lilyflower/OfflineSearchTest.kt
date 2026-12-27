@@ -89,25 +89,92 @@ class OfflineSearchTest {
 
     @Test fun pagedVocabularyHandlesUnicodeAndRepeatedSearchSessions() = runBlocking {
         val tmp = Files.createTempDirectory("lilyflower-text").toFile()
-        val index = VisualIndex(LinuxPlatform(data = tmp), sample = false)
+        var opened = 0
+        var closed = 0
+        val desktop = LinuxPlatform(data = tmp)
+        val platform = object : Platform by desktop {
+            override fun tokenPages() = object : TokenPages {
+                val source = desktop.tokenPages()
+                override fun open(page: Int) = source.open(page).also { opened++ }
+                override fun close() {
+                    source.close()
+                    closed++
+                }
+            }
+        }
+        val index = VisualIndex(platform, sample = false)
         try {
             val query = "a dog in a blanket"
             val first = index.text(query)
             assertEquals(512, first.size)
+            val pages = opened
+            assertTrue(pages in 1..7)
             assertSame(first, index.text(query))
+            assertEquals(pages, opened)
             for (other in listOf("café dans la rue", "青い空 と 山 ☀️", "trees ".repeat(200))) {
                 val vector = index.text(other)
                 assertTrue(vector.all(Float::isFinite))
                 assertFalse(first.contentEquals(vector))
             }
             index.releaseText()
+            assertEquals(1, closed)
             val again = index.text(query)
+            assertTrue(opened > pages)
             assertNotSame(first, again)
             assertContentEquals(first, again)
         } finally {
             index.releaseText()
             tmp.deleteRecursively()
         }
-        Unit
+        assertEquals(2, closed)
+    }
+
+    @Test fun galleryReusesFinishedWorkAndResumesSkippedItems() = runBlocking {
+        val tmp = Files.createTempDirectory("lilyflower-resume").toFile()
+        try {
+            val desktop = LinuxPlatform(data = tmp)
+            val dog = desktop.sampleItem(1025)
+            val boat = desktop.sampleItem(124)
+            var files = listOf(dog, boat)
+            var decodes = 0
+            var broken = true
+            val platform = object : Platform by desktop {
+                override suspend fun scan() = files
+                override fun decode(item: Media, edge: Int, full: Boolean) =
+                    if (broken && item == boat) null else desktop.decode(item, edge, full).also { decodes++ }
+            }
+            val app = Gallery(platform, Access.Full, Preferences(platform))
+            app.load()
+            app.thumbnails.load(dog, edge = 384)
+            app.syncIndex()
+            assertEquals(Progress(1, 2, 1), app.progress)
+            broken = false
+            app.syncIndex()
+            assertEquals(Progress(2, 2), app.progress)
+            app.load()
+            app.syncIndex()
+            assertEquals(2, decodes)
+            val query = app.index.text("Boat on water")
+            app.index.releaseText()
+            val scores = app.index.scores(files, query)
+            assertTrue(scores[1] >= .19f && scores[1] > scores[0])
+            assertFalse(File(tmp, "tinyclip-v1.db-wal").exists())
+            files = listOf(boat)
+            app.load()
+            app.syncIndex()
+            assertEquals(Progress(1, 1), app.progress)
+            assertEquals(0, app.index.colors(dog))
+            app.prefs.visualSearch(false)
+            app.syncIndex()
+            assertEquals(Progress(), app.progress)
+            assertEquals(0, app.index.colors(boat))
+            assertTrue(app.index.scores(files, query).single().isInfinite())
+            app.prefs.visualSearch(true)
+            app.syncIndex()
+            assertEquals(Progress(1, 1), app.progress)
+            assertEquals(3, decodes)
+        } finally {
+            tmp.deleteRecursively()
+        }
     }
 }

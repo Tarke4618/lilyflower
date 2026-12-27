@@ -60,7 +60,11 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     var refresh by mutableIntStateOf(0)
         private set
     private var stamp: Any? = null
+    // A completed index (or clear) is still valid on resume if load() reused
+    // the same library. Interrupted work and skipped files are retried.
+    private var indexed: Boolean? = null
     var reindex by mutableIntStateOf(0)
+        private set
     var state by mutableStateOf(Browser())
     var selected by mutableStateOf(emptySet<String>())
     var viewer by mutableStateOf<Viewer?>(null)
@@ -90,6 +94,25 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         refresh++
     }
 
+    fun retryIndex() {
+        indexed = null
+        reindex++
+    }
+
+    suspend fun syncIndex() {
+        val files = items ?: return
+        val enabled = prefs.visual
+        if (indexed == enabled) return
+        indexed = null
+        if (enabled) {
+            index.index(files) { progress = it }
+        } else {
+            index.clear()
+            progress = Progress()
+        }
+        if (files === items && progress.failed == 0) indexed = enabled
+    }
+
     fun share(files: List<Media>) {
         if (!platform.send(files)) notice = "Unable to open another app for this selection."
         else selected = emptySet()
@@ -110,26 +133,32 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     }
 
     suspend fun load() {
-        loading = true
         readError = false
         try {
             val previous = items
             val previousStamp = stamp
             val current = if (sample) null else withContext(Dispatchers.IO) { platform.libraryStamp() }
             if (previous != null && current != null && current == previousStamp) return
+            loading = true
             val update = withContext(Dispatchers.IO) {
-                val snapshot = (if (sample) platform.samples() else platform.scan()).sortedByDescending { it.time }
-                if (previous == snapshot) null else snapshot to snapshot.associateBy { it.uri }
+                val snapshot = (if (sample) platform.samples() else platform.scan())
+                    .sortedWith { a, b -> b.time.compareTo(a.time) }
+                // There is no previous selection, viewer or cached preview to
+                // validate on first open. Avoid a second map of every URI.
+                if (previous == snapshot) null else snapshot to previous?.let { snapshot.associateBy(Media::uri) }
             }
             stamp = current
             if (update != null) {
                 val (snapshot, available) = update
-                selected = selected.intersect(available.keys)
-                if (viewer?.items?.any { available[it.uri]?.revision != it.revision } == true) viewer = null
-                detail = detail?.let { available[it.uri] }
-                if (detail == null && panel == Panel.Details) panel = null
+                if (available != null) {
+                    selected = selected.intersect(available.keys)
+                    if (viewer?.items?.any { available[it.uri]?.revision != it.revision } == true) viewer = null
+                    detail = detail?.let { available[it.uri] }
+                    if (detail == null && panel == Panel.Details) panel = null
+                    thumbnails.retain(available)
+                }
                 if (state.album != null && snapshot.none { it.folder == state.album }) visit(Browser(Section.Albums))
-                thumbnails.retain(available)
+                indexed = null
                 items = snapshot
             }
         } catch (e: CancellationException) {
@@ -142,6 +171,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             panel = null
             items = null
             stamp = null
+            indexed = null
             readError = true
         } finally {
             loading = false
@@ -170,18 +200,12 @@ fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamp
         else if (!platform.desktop) runCatching { app.index.clear() }
     }
     LaunchedEffect(app, app.items, active, prefs.visual, app.reindex) {
-        val files = app.items ?: return@LaunchedEffect
         if (!active) {
             app.thumbnails.clear()
             return@LaunchedEffect
         }
         try {
-            if (prefs.visual) {
-                app.index.index(files) { app.progress = it }
-            } else {
-                app.index.clear()
-                app.progress = Progress()
-            }
+            app.syncIndex()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

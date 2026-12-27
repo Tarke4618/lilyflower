@@ -8,6 +8,16 @@ val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val abiPackages = providers.gradleProperty("abiPackages").isPresent
 val requestedAbis = providers.environmentVariable("LILY_ABIS").orNull?.takeIf { it.isNotBlank() }
 
+// The APK is already a ZIP. Expose each compressed vocabulary page as an
+// asset so Android can read a few pages without unpacking a second archive.
+val androidModels by tasks.registering(Sync::class) {
+    dependsOn(":prepareModels")
+    val models = rootProject.layout.buildDirectory.dir("models")
+    from(models) { include("image.onnx", "text.onnx") }
+    from(zipTree(models.map { it.file("tokens.zip") })) { into("tokens") }
+    into(layout.buildDirectory.dir("runtime/models"))
+}
+
 android {
     namespace = "io.github.tarke4618.lilyflower"
     compileSdk = 36
@@ -38,9 +48,10 @@ android {
     sourceSets.getByName("main") {
         java.srcDir("../shared/src/main/kotlin")
         res.srcDir("../shared/res")
-        assets.srcDirs("../build/models", "../shared/licenses", "../shared/sample")
+        assets.srcDirs(androidModels, "../shared/licenses", "../shared/sample")
         jniLibs.srcDir("../build/native/android")
     }
+    androidResources.noCompress += "z"
     buildFeatures {
         compose = true
         buildConfig = true
@@ -67,7 +78,7 @@ android {
 }
 
 kotlin.compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-tasks.named("preBuild") { dependsOn(":prepareModels", ":nativeAndroid") }
+tasks.named("preBuild") { dependsOn(androidModels, ":nativeAndroid") }
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
