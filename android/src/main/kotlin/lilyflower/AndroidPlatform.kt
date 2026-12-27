@@ -130,8 +130,14 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
                 )
             }
         }
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        // API 24–27 uses BitmapFactory. It treats a zero sample size as 1
+        // internally but leaves the field at zero after reading the bounds.
+        val options = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+            inSampleSize = 1
+        }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
         options.inJustDecodeBounds = false
         while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > edge * 1.4) {
             options.inSampleSize *= 2

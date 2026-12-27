@@ -99,6 +99,14 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 35
+            screens: android-screens
+          - api: 24
+            screens: android-screens-api24
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,9 +125,8 @@ jobs:
           sudo chmod g+rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 35
-          # A clean AOSP image also verifies the app works without Google Play
-          # services. Pixel Launcher on the Google APIs image can stall on boot.
+          api-level: ${{ matrix.api }}
+          # Exercise both image decoders and offline search without Play services.
           target: default
           arch: x86_64
           profile: pixel_5
@@ -131,7 +138,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: android-screens
+          name: ${{ matrix.screens }}
           path: build/smoke
           retention-days: 7
 
