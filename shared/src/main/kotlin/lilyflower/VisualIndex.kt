@@ -1,8 +1,10 @@
 package lilyflower
 
+import ai.onnxruntime.OnnxJavaType
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -10,15 +12,25 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import java.io.Closeable
+import java.io.DataInputStream
 import java.io.File
-import java.nio.FloatBuffer
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.LongBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.zip.InflaterInputStream
+import java.util.zip.ZipFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal object Native {
@@ -26,19 +38,85 @@ internal object Native {
         loadNative()
     }
     external fun tokens(text: String): LongArray
+    external fun release(path: String)
     external fun reconcile(path: String, keys: String): IntArray
     external fun save(path: String, key: String, input: FloatArray, pixels: IntArray): Int
     external fun scores(path: String, keys: String, input: FloatArray): FloatArray
 }
 
-/** A short-lived model session; the two towers can be loaded independently. */
+/** Read only the vocabulary rows used by a query. See tools/models.py. */
+private class TokenRows(file: File) : Closeable {
+    private val archive = ZipFile(file)
+    private val blocks = object : LinkedHashMap<Int, ByteArray>(8, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ByteArray>) = size > 8
+    }
+
+    fun gather(ids: LongArray): ByteBuffer {
+        val rows = ByteBuffer.allocateDirect(ids.size * 512)
+        for (id in ids) {
+            val page = id.toInt() / 64
+            val bytes = blocks.getOrPut(page) {
+                val entry = checkNotNull(archive.getEntry("$page.z"))
+                val data = ByteArray(64 * 512)
+                DataInputStream(InflaterInputStream(archive.getInputStream(entry))).use {
+                    it.readFully(data)
+                    check(it.read() == -1)
+                }
+                data
+            }
+            rows.put(bytes, (id.toInt() % 64) * 512, 512)
+        }
+        rows.rewind()
+        return rows
+    }
+
+    override fun close() = archive.close()
+}
+
+/** One fixed input allocation per image indexing run, reused for every file. */
+private class ImageInput(env: OrtEnvironment) : Closeable {
+    private val area = 224 * 224
+    private val values = FloatArray(area * 3)
+    private val buffer = ByteBuffer.allocateDirect(values.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private val tensor = OnnxTensor.createTensor(env, buffer, longArrayOf(1, 3, 224, 224))
+    private val inputs = mapOf("pixel_values" to tensor)
+    private val red = FloatArray(256) { (it / 255f - 0.48145466f) / 0.26862954f }
+    private val green = FloatArray(256) { (it / 255f - 0.4578275f) / 0.26130258f }
+    private val blue = FloatArray(256) { (it / 255f - 0.40821073f) / 0.27577711f }
+
+    fun prepare(pixels: IntArray): Map<String, OnnxTensor> {
+        require(pixels.size == area)
+        for (i in pixels.indices) {
+            val rgb = pixels[i]
+            values[i] = red[(rgb shr 16) and 255]
+            values[i + area] = green[(rgb shr 8) and 255]
+            values[i + area * 2] = blue[rgb and 255]
+        }
+        buffer.rewind()
+        buffer.put(values)
+        buffer.rewind()
+        return inputs
+    }
+    override fun close() = tensor.close()
+}
+
 internal class Encoder(file: File) : Closeable {
     private val env = OrtEnvironment.getEnvironment()
     private val session = OrtSession.SessionOptions().use { options ->
-        options.setIntraOpNumThreads(2)
+        val vision = file.name == "image.onnx"
+        options.setIntraOpNumThreads(if (vision) 2 else 1)
         options.setInterOpNumThreads(1)
+        options.addConfigEntry("session.intra_op.allow_spinning", "0")
+        if (vision) {
+            options.setSymbolicDimensionValue("image_batch_size", 1)
+            options.setSymbolicDimensionValue("num_channels", 3)
+            options.setSymbolicDimensionValue("width", 224)
+            options.setSymbolicDimensionValue("height", 224)
+        }
         env.createSession(file.absolutePath, options)
     }
+    private val words = lazy { TokenRows(file.resolveSibling("tokens.zip")) }
+    private val input = lazy { ImageInput(env) }
 
     private fun run(tensors: Map<String, OnnxTensor>): FloatArray =
         session.run(tensors).use { output ->
@@ -52,38 +130,41 @@ internal class Encoder(file: File) : Closeable {
         val shape = longArrayOf(1, ids.size.toLong())
         return OnnxTensor.createTensor(env, LongBuffer.wrap(ids), shape).use { input ->
             OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(ids.size) { 1L }), shape).use { mask ->
-                run(mapOf("input_ids" to input, "attention_mask" to mask))
+                val rows = words.value.gather(ids)
+                OnnxTensor.createTensor(env, rows, longArrayOf(1, ids.size.toLong(), 512), OnnxJavaType.UINT8).use {
+                    run(mapOf("input_ids" to input, "attention_mask" to mask, "token_rows" to it))
+                }
             }
         }
     }
 
-    fun image(pixels: IntArray): FloatArray {
-        val area = 224 * 224
-        require(pixels.size == area)
-        val values = FloatArray(area * 3)
-        for (i in pixels.indices) {
-            val rgb = pixels[i]
-            values[i] = (((rgb shr 16) and 255) / 255f - 0.48145466f) / 0.26862954f
-            values[i + area] = (((rgb shr 8) and 255) / 255f - 0.4578275f) / 0.26130258f
-            values[i + area * 2] = ((rgb and 255) / 255f - 0.40821073f) / 0.27577711f
-        }
-        val shape = longArrayOf(1, 3, 224, 224)
-        return OnnxTensor.createTensor(env, FloatBuffer.wrap(values), shape).use {
-            run(mapOf("pixel_values" to it))
-        }
+    fun image(pixels: IntArray) = run(input.value.prepare(pixels))
+
+    override fun close() {
+        if (input.isInitialized()) input.value.close()
+        if (words.isInitialized()) words.value.close()
+        session.close()
     }
-    override fun close() = session.close()
 }
 
-internal fun centerCrop(source: ImageBitmap): IntArray {
-    val size = minOf(source.width, source.height)
-    val target = ImageBitmap(224, 224)
-    Canvas(target).drawImageRect(
-        source, IntOffset((source.width - size) / 2, (source.height - size) / 2),
-        IntSize(size, size), IntOffset.Zero, IntSize(224, 224),
-        Paint().apply { filterQuality = FilterQuality.Medium },
-    )
-    return IntArray(224 * 224).also { target.readPixels(it) }
+private class CenterCrop {
+    private val target = ImageBitmap(224, 224)
+    private val canvas = Canvas(target)
+    private val pixels = IntArray(224 * 224)
+    private val paint = Paint().apply {
+        filterQuality = FilterQuality.Medium
+        blendMode = BlendMode.Src
+    }
+
+    fun read(source: ImageBitmap): IntArray {
+        val size = minOf(source.width, source.height)
+        canvas.drawImageRect(
+            source, IntOffset((source.width - size) / 2, (source.height - size) / 2),
+            IntSize(size, size), IntOffset.Zero, IntSize(224, 224), paint,
+        )
+        target.readPixels(pixels)
+        return pixels
+    }
 }
 
 data class Progress(
@@ -103,22 +184,56 @@ data class Progress(
 
 private fun List<Media>.keys() = joinToString("\u0000") { it.revision }
 
-class VisualIndex(private val platform: Platform, sample: Boolean) {
+class VisualIndex @JvmOverloads constructor(
+    private val platform: Platform,
+    sample: Boolean,
+    private val thumbnails: Thumbnails? = null,
+) {
+    private companion object {
+        // A cancelled file decode may still be finishing when the user changes
+        // libraries. Do not open a second vision model in the meantime.
+        val writer = Mutex()
+    }
+
     private val file = File(platform.data, if (sample) "sample-v1.db" else "tinyclip-v1.db")
     private val path = file.absolutePath
     private val palette = ConcurrentHashMap<String, Int>()
+    private val lock = Mutex()
+    private var textEncoder: Encoder? = null
+    private val recent = object : LinkedHashMap<String, FloatArray>(12, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FloatArray>) = size > 12
+    }
 
     fun colors(item: Media) = palette[item.revision] ?: 0
 
     suspend fun clear() = withContext(Dispatchers.IO) {
-        Native.reconcile(path, "")
-        palette.clear()
+        writer.withLock {
+            if (file.exists()) {
+                try {
+                    Native.reconcile(path, "")
+                } finally {
+                    Native.release(path)
+                }
+            }
+            palette.clear()
+        }
+        releaseText()
     }
 
     suspend fun index(
         items: List<Media>,
         update: (Progress) -> Unit,
     ) = withContext(Dispatchers.IO) {
+        writer.withLock {
+            try {
+                updateIndex(items, update)
+            } finally {
+                Native.release(path)
+            }
+        }
+    }
+
+    private suspend fun updateIndex(items: List<Media>, update: (Progress) -> Unit) {
         val colors = Native.reconcile(path, items.keys())
         palette.clear()
         for ((i, mask) in colors.withIndex()) {
@@ -133,15 +248,24 @@ class VisualIndex(private val platform: Platform, sample: Boolean) {
             last = System.nanoTime()
         }
         notifyProgress()
-        if (ready == items.size) return@withContext
+        if (ready == items.size) return
         Encoder(platform.modelFile("image.onnx")).use { encoder ->
-            for ((i, media) in items.withIndex()) {
-                currentCoroutineContext().ensureActive()
-                if (colors[i] >= 0) continue
-                val pixels = try {
-                    platform.decode(media, 336, full = false)?.let(::centerCrop)
+            val crop = CenterCrop()
+            // A rendezvous channel allows one decode to overlap inference
+            // without queuing an entire library of bitmaps.
+            items.indices.asFlow().filter { colors[it] < 0 }.map { i ->
+                val media = items[i]
+                media to (thumbnails?.peek(media) ?: try {
+                    platform.decode(media, 336, full = false)
                 } catch (e: CancellationException) {
                     throw e
+                } catch (_: Exception) {
+                    null
+                })
+            }.buffer(0).collect { (media, source) ->
+                currentCoroutineContext().ensureActive()
+                val pixels = try {
+                    source?.let(crop::read)
                 } catch (_: Exception) {
                     null
                 }
@@ -160,7 +284,25 @@ class VisualIndex(private val platform: Platform, sample: Boolean) {
     }
 
     suspend fun text(query: String): FloatArray = withContext(Dispatchers.Default) {
-        Encoder(platform.modelFile("text.onnx")).use { it.text(query) }
+        lock.withLock {
+            recent.getOrPut(query) {
+                val encoder = textEncoder ?: run {
+                    platform.modelFile("tokens.zip")
+                    Encoder(platform.modelFile("text.onnx")).also { textEncoder = it }
+                }
+                encoder.text(query)
+            }
+        }
+    }
+
+    suspend fun releaseText() = withContext(Dispatchers.IO) {
+        lock.withLock {
+            recent.clear()
+            val session = textEncoder ?: return@withLock
+            textEncoder = null
+            session.close()
+            if (file.exists()) Native.release(path)
+        }
     }
 
     fun scores(items: List<Media>, query: FloatArray): FloatArray = Native.scores(path, items.keys(), query)

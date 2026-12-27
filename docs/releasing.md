@@ -3,9 +3,9 @@
 The Android version name and archive version come from `lilyflowerVersion` in `gradle.properties`. Increase `lilyflowerCode` for each Android update. Keep `core-engine/Cargo.toml` and its lockfile in sync with the semantic version.
 
 1. Add `docs/releases/<version>.md` with the download names and any migration notes.
-2. Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` in `core-engine`. From the project root run `./gradlew :linux:test :linux:distTar :android:lintRelease :android:assembleRelease`.
-3. Push the changes to `main` or a `release/*` branch. The [workflow](../.github/workflows/android-release.yml) builds both packages and tests a disposable signed copy of the optimized APK on Android 15. Inspect `android-screens` for screenshots and failure logs. The `packages` artifact contains an **unsigned** APK for the signing job.
-4. After the checks pass on the intended commit, push an annotated tag exactly matching `v<version>`. The tag build runs all checks again. The isolated publish job signs and verifies the APK, generates `SHA256SUMS` and creates the GitHub release. Manual dispatch and branch pushes cannot publish. Never move a published tag.
+2. Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` in `core-engine`. From the project root, unset `LILY_ABIS` and run `./gradlew -PabiPackages :linux:test :linux:distTar :android:lintRelease :android:assembleRelease`.
+3. Push the changes to `main` or a `release/*` branch. The [workflow](../.github/workflows/android-release.yml) builds the Linux archive and checks the ABI lists of the standalone ARM64 and universal APKs. The Android 15 emulator tests a disposable signed copy of the universal APK on x86-64. Inspect `android-screens` for screenshots and failure logs. The `packages` artifact contains **unsigned** APKs for the signing job.
+4. After the checks pass on the intended commit, push an annotated tag exactly matching `v<version>`. The tag build runs all checks again. The isolated publish job signs both APKs with the same certificate, verifies them, generates `SHA256SUMS` and creates the GitHub release. Manual dispatch and branch pushes cannot publish. Never move a published tag.
 
 ## Signing
 
@@ -17,8 +17,12 @@ The public signing certificate for `io.github.tarke4618.lilyflower` has this SHA
 5b2f8486e8674466158e316cb0b7001559dfa3009f40d7054b2cf2ab9e84c6a8
 ```
 
-To verify a downloaded release, place both artifacts beside `SHA256SUMS`, run `sha256sum -c SHA256SUMS`, then use the SDK’s `apksigner verify --verbose --print-certs lilyflower-1.0.apk`. Compare its certificate digest with the value above.
+To verify a downloaded release, place the three downloads beside `SHA256SUMS`, run `sha256sum -c SHA256SUMS`, then use the SDK’s `apksigner verify --verbose --print-certs <apk>` for each APK. Compare each certificate digest with the value above.
 
 ## Search model updates
 
-`tools/models.py` verifies the source ONNX and byte-pair merge data before exporting the two encoders. When changing the model or its preprocessing, update the pinned revision, checksums, model extraction directory, index version, license notices and test expectations together. A different encoder must never reuse an incompatible SQLite index.
+`tools/models.py` verifies the source ONNX and byte-pair merge data before exporting `image.onnx`, `text.onnx` and `tokens.zip`. These three files belong together. The text encoder takes `token_rows`, the exact vocabulary rows formerly gathered inside the graph. The build checks that every compressed page round-trips to the original bytes.
+
+The 1.0.1 cache uses SQLite `user_version=2` inside the existing `*-v1.db` files. The change is compatible with the 1.0 model: the first open packs old embeddings in a transaction and reclaims free pages. A downgrade to 1.0 requires clearing the visual index files while the app is closed. Preferences and favorites are separate.
+
+When changing the model or its preprocessing, update the pinned revision, checksums, model extraction directory, index version, license notices and test expectations together. A different encoder must never reuse an incompatible SQLite index.

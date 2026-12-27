@@ -41,6 +41,20 @@ fn vector(env: &JNIEnv, input: &JFloatArray) -> Result<Vec<f32>> {
     Ok(result)
 }
 
+// Close only the caller's cache: another library may already be in use.
+// Dropping SQLite's last connection checkpoints and removes the WAL.
+#[no_mangle]
+pub extern "system" fn Java_lilyflower_Native_release(mut env: JNIEnv, _: JObject, path: JString) {
+    let Ok(name) = env.get_string(&path).map(String::from) else {
+        return;
+    };
+    if let Ok(mut guard) = DATABASE.lock() {
+        if guard.as_ref().is_some_and(|(p, _)| *p == name) {
+            *guard = None;
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_lilyflower_Native_tokens(
     env: JNIEnv,

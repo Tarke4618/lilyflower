@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -85,14 +87,30 @@ private val petals = PathParser().parsePathString(
 ).toPath()
 
 @Composable
-fun Wordmark(compact: Boolean = false) {
+fun Blossom(edge: Dp) {
     val red = ink.primary
+    Canvas(Modifier.size(edge)) {
+        scale(size.width / 60f, pivot = androidx.compose.ui.geometry.Offset.Zero) { drawPath(petals, red) }
+    }
+}
+
+@Composable
+fun Wordmark(compact: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Canvas(Modifier.size(if (compact) 30.dp else 35.dp)) {
-            scale(size.width / 60f, pivot = androidx.compose.ui.geometry.Offset.Zero) { drawPath(petals, red) }
-        }
+        Blossom(if (compact) 30.dp else 35.dp)
         Text("Lilyflower", style = type.headlineMedium, fontSize = if (compact) 23.sp else 27.sp,
             letterSpacing = (-1.1).sp, maxLines = 1)
+    }
+}
+
+private val heart = PathParser().parsePathString(
+    "M12,21.5 C10,19.5 1,14 1,7.7 C1,1.7 8.3,0.1 12,5 C15.7,0.1 23,1.7 23,7.7 C23,14 14,19.5 12,21.5 Z",
+).toPath()
+
+@Composable
+fun FilledHeart(edge: Dp, tint: Color) {
+    Canvas(Modifier.size(edge)) {
+        scale(size.width / 24f, pivot = androidx.compose.ui.geometry.Offset.Zero) { drawPath(heart, tint) }
     }
 }
 
@@ -112,6 +130,7 @@ fun Pill(text: String, selected: Boolean, icon: ImageVector? = null, onClick: ()
     Row(
         Modifier.heightIn(min = 42.dp).clip(CircleShape)
             .background(if (selected) ink.primaryContainer else ink.surfaceContainer)
+            .semantics { this.selected = selected }
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 15.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {

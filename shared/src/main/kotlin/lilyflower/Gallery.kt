@@ -9,7 +9,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
 enum class Panel { Settings, Layout, Details, Filters }
@@ -46,9 +48,9 @@ class Preferences(private val platform: Platform) {
 class Gallery(val platform: Platform, val access: Access, val prefs: Preferences) {
     val sample = access == Access.Sample
     val thumbnails = Thumbnails(platform)
-    val index = VisualIndex(platform, sample)
+    val index = VisualIndex(platform, sample, thumbnails)
     val messages = SnackbarHostState()
-    var items by mutableStateOf<List<Media>?>(null)
+    var items by mutableStateOf<List<Media>?>(null, referentialEqualityPolicy())
         private set
     var loading by mutableStateOf(false)
         private set
@@ -56,6 +58,8 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         private set
     var progress by mutableStateOf(Progress())
     var refresh by mutableIntStateOf(0)
+        private set
+    private var stamp: Any? = null
     var reindex by mutableIntStateOf(0)
     var state by mutableStateOf(Browser())
     var selected by mutableStateOf(emptySet<String>())
@@ -81,6 +85,11 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         state = browser
     }
 
+    fun refreshLibrary() {
+        stamp = null
+        refresh++
+    }
+
     fun share(files: List<Media>) {
         if (!platform.send(files)) notice = "Unable to open another app for this selection."
         else selected = emptySet()
@@ -104,17 +113,23 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         loading = true
         readError = false
         try {
-            val snapshot = withContext(Dispatchers.IO) {
-                (if (sample) platform.samples() else platform.scan()).sortedByDescending { it.time }
+            val previous = items
+            val previousStamp = stamp
+            val current = if (sample) null else withContext(Dispatchers.IO) { platform.libraryStamp() }
+            if (previous != null && current != null && current == previousStamp) return
+            val update = withContext(Dispatchers.IO) {
+                val snapshot = (if (sample) platform.samples() else platform.scan()).sortedByDescending { it.time }
+                if (previous == snapshot) null else snapshot to snapshot.associateBy { it.uri }
             }
-            if (snapshot != items) {
-                val available = snapshot.associateBy { it.uri }
+            stamp = current
+            if (update != null) {
+                val (snapshot, available) = update
                 selected = selected.intersect(available.keys)
                 if (viewer?.items?.any { available[it.uri]?.revision != it.revision } == true) viewer = null
                 detail = detail?.let { available[it.uri] }
                 if (detail == null && panel == Panel.Details) panel = null
                 if (state.album != null && snapshot.none { it.folder == state.album }) visit(Browser(Section.Albums))
-                thumbnails.clear()
+                thumbnails.retain(available)
                 items = snapshot
             }
         } catch (e: CancellationException) {
@@ -126,6 +141,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             selected = emptySet()
             panel = null
             items = null
+            stamp = null
             readError = true
         } finally {
             loading = false
@@ -155,7 +171,10 @@ fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamp
     }
     LaunchedEffect(app, app.items, active, prefs.visual, app.reindex) {
         val files = app.items ?: return@LaunchedEffect
-        if (!active) return@LaunchedEffect
+        if (!active) {
+            app.thumbnails.clear()
+            return@LaunchedEffect
+        }
         try {
             if (prefs.visual) {
                 app.index.index(files) { app.progress = it }
@@ -185,7 +204,7 @@ fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamp
                     }) { sample = true }
                 } else {
                     key(app) {
-                        Collection(app, leavePreview)
+                        Collection(app, leavePreview, active)
                         app.viewer?.let { Lightbox(app, it) }
                         PanelHost(app, leavePreview)
                     }
@@ -196,27 +215,56 @@ fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamp
     }
 }
 
-data class Listing(
+class Listing(
     val items: List<Media> = emptyList(),
     val busy: Boolean = true,
     val visualFailure: Boolean = false,
+    val days: List<DayGroup> = emptyList(),
+    val folders: List<Album> = emptyList(),
 )
 
+private fun listingFor(
+    files: List<Media>, screen: Browser, order: Order, busy: Boolean, failed: Boolean,
+): Listing {
+    val folders = screen.section == Section.Albums && screen.album == null && !screen.searching
+    val grouped = !folders && !screen.searching && (order == Order.Recent || order == Order.Oldest)
+    return Listing(
+        files, busy, failed,
+        days = if (grouped) timeline(files) else emptyList(),
+        folders = if (folders) albums(files) else emptyList(),
+    )
+}
+
 @Composable
-fun rememberListing(app: Gallery): Listing {
+fun rememberListing(app: Gallery, active: Boolean): Listing {
     val screen = app.state
     val files = app.items.orEmpty()
     val order = app.prefs.order
-    val favorite = app.favorites
     val query = remember(screen.query) { Query(screen.query) }
-    val useVisual = query.visual && app.prefs.visual && !app.progress.error
+    val favorite = if (screen.section == Section.Favorites || query.favorites || screen.filters.favorites)
+        app.favorites else emptySet()
+    val useVisual = active && query.visual && app.prefs.visual && !app.progress.error
     val progress = if (useVisual || screen.filters.color != null) app.progress else null
     var listing by remember(app, screen.section, screen.album, screen.searching) { mutableStateOf(Listing()) }
     var embedding by remember(app, query.description, useVisual) { mutableStateOf<FloatArray?>(null) }
     var failed by remember(app, query.description, useVisual) { mutableStateOf(false) }
+    // Hold one encoder while the user refines a query. Never retain it in
+    // the background, outside Search, or after a period of inactivity.
+    LaunchedEffect(app, active, screen.searching, app.prefs.visual) {
+        if (active && screen.searching && app.prefs.visual) {
+            try {
+                snapshotFlow { app.state.query }.collectLatest {
+                    delay(15_000)
+                    app.index.releaseText()
+                }
+            } finally {
+                withContext(NonCancellable) { app.index.releaseText() }
+            }
+        }
+    }
     LaunchedEffect(query.description, useVisual) {
         if (useVisual) {
-            delay(310)
+            delay(150)
             try {
                 embedding = app.index.text(query.description)
             } catch (e: CancellationException) {
@@ -228,17 +276,22 @@ fun rememberListing(app: Gallery): Listing {
             }
         }
     }
-    LaunchedEffect(files, screen, order, favorite, progress, embedding, failed) {
+    LaunchedEffect(files, screen, order, favorite, progress, embedding, failed, useVisual) {
+        if (screen.searching && screen.query.isBlank() && screen.filters == Filters()) {
+            listing = Listing(busy = false)
+            return@LaunchedEffect
+        }
         val vector = embedding
         val filtered = withContext(Dispatchers.Default) {
             val rank: ((List<Media>) -> FloatArray)? = vector?.let { features ->
                 { candidates -> app.index.scores(candidates, features) }
             }
+            fun find(score: ((List<Media>) -> FloatArray)?) =
+                results(files, screen, order, favorite, app.index::colors, score, query, newestFirst = true)
             try {
-                Listing(results(files, screen, order, favorite, app.index::colors, rank),
-                    busy = useVisual && vector == null && !failed, visualFailure = failed)
+                listingFor(find(rank), screen, order, busy = useVisual && vector == null && !failed, failed)
             } catch (_: IllegalStateException) {
-                Listing(results(files, screen, order, favorite, app.index::colors), busy = false, visualFailure = true)
+                listingFor(find(null), screen, order, busy = false, failed = true)
             }
         }
         listing = filtered

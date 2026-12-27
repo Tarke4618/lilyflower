@@ -1,8 +1,12 @@
 package lilyflower
 
 import ai.onnxruntime.OrtEnvironment
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.defaultScrollbarStyle
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -25,8 +29,6 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Properties
 import javax.swing.JFileChooser
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 
 internal fun loadNative() {
     val jar = File(Native::class.java.protectionDomain.codeSource.location.toURI())
@@ -48,6 +50,10 @@ class LinuxPlatform(
             // that JVM can crash ONNX Runtime in libstdc++ during initialization.
             // Load the process-wide environment here, leaving both models lazy.
             try {
+                val jar = File(LinuxPlatform::class.java.protectionDomain.codeSource.location.toURI())
+                if (jar.isFile && File(jar.parentFile, "libonnxruntime.so").isFile) {
+                    System.setProperty("onnxruntime.native.path", jar.parent)
+                }
                 OrtEnvironment.getEnvironment()
             } catch (_: LinkageError) {
                 // The gallery can still browse and filter by name and date.
@@ -67,12 +73,13 @@ class LinuxPlatform(
     }
     private var folder = initial?.absoluteFile ?: setting("folder")?.let(::File)
     private val reader = FileMedia()
+    private val catalog = MediaCatalog(data, reader)
     var revision by mutableIntStateOf(0)
         private set
     var owner: Window? = null
     var goBack: (() -> Unit)? = null
     override val desktop = true
-    override val version: String = javaClass.`package`.implementationVersion ?: "1.0"
+    override val version: String = javaClass.`package`.implementationVersion ?: "development"
     override val faces by lazy {
         Faces(
             FontFamily(
@@ -116,20 +123,7 @@ class LinuxPlatform(
 
     override fun manageAccess() = requestAccess()
 
-    override suspend fun scan(): List<Media> {
-        val root = checkNotNull(folder)
-        check(root.canRead() && root.isDirectory)
-        val items = mutableListOf<Media>()
-        val walk = root.walkTopDown().onEnter {
-            it == root || (!it.isHidden && !Files.isSymbolicLink(it.toPath()) && it != data)
-        }
-        for (entry in walk) {
-            currentCoroutineContext().ensureActive()
-            if (entry.isHidden || !entry.isFile || !entry.canRead() || Files.isSymbolicLink(entry.toPath())) continue
-            reader.inspect(entry)?.let(items::add)
-        }
-        return items
-    }
+    override suspend fun scan() = catalog.scan(checkNotNull(folder))
 
     override fun sampleFile(name: String) = File(
         System.getProperty("lilyflower.sample")?.let(::File) ?: File(base, "sample"), name,
@@ -160,6 +154,17 @@ class LinuxPlatform(
             goBack = if (enabled) ({ latest() }) else null
             onDispose { goBack = null }
         }
+    }
+
+    @Composable
+    override fun Scrollbar(state: LazyGridState, modifier: Modifier) {
+        VerticalScrollbar(
+            adapter = rememberScrollbarAdapter(state),
+            modifier = modifier,
+            style = defaultScrollbarStyle().copy(
+                thickness = 7.dp, unhoverColor = ink.outline.copy(alpha = .42f), hoverColor = ink.primary,
+            ),
+        )
     }
 
     @Composable

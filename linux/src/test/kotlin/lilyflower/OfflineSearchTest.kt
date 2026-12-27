@@ -33,6 +33,7 @@ class OfflineSearchTest {
             assertEquals(listOf(Progress(4, 4)), events)
             val query = index.text("a boat on water")
             assertTrue(again.scores(items, query).first().isInfinite())
+            index.releaseText()
             again.clear()
             assertTrue(again.scores(items, query).all(Float::isInfinite))
             assertTrue(File(dir, "sample-v1.db").isFile)
@@ -55,6 +56,7 @@ class OfflineSearchTest {
             index.index(listOf(video)) {}
             val score = index.scores(listOf(video), index.text("a flower")).single()
             assertTrue(score > .19f, "Expected a flower frame, got $score")
+            index.releaseText()
         } finally {
             tmp.deleteRecursively()
         }
@@ -79,8 +81,33 @@ class OfflineSearchTest {
             assertEquals("IMG_0999.jpg", matches.single().name)
             val literals = results(items, Browser(searching = true, query = "broken.jpg"), Order.Recent, emptySet())
             assertEquals("broken.jpg", literals.single().name)
+            index.releaseText()
         } finally {
             tmp.deleteRecursively()
         }
+    }
+
+    @Test fun pagedVocabularyHandlesUnicodeAndRepeatedSearchSessions() = runBlocking {
+        val tmp = Files.createTempDirectory("lilyflower-text").toFile()
+        val index = VisualIndex(LinuxPlatform(data = tmp), sample = false)
+        try {
+            val query = "a dog in a blanket"
+            val first = index.text(query)
+            assertEquals(512, first.size)
+            assertSame(first, index.text(query))
+            for (other in listOf("café dans la rue", "青い空 と 山 ☀️", "trees ".repeat(200))) {
+                val vector = index.text(other)
+                assertTrue(vector.all(Float::isFinite))
+                assertFalse(first.contentEquals(vector))
+            }
+            index.releaseText()
+            val again = index.text(query)
+            assertNotSame(first, again)
+            assertContentEquals(first, again)
+        } finally {
+            index.releaseText()
+            tmp.deleteRecursively()
+        }
+        Unit
     }
 }

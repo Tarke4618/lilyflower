@@ -4,6 +4,8 @@ from pathlib import Path
 import shutil
 import tempfile
 import urllib.request
+import zipfile
+import zlib
 
 import onnx
 
@@ -27,6 +29,48 @@ def digest(path):
     return checksum.hexdigest()
 
 
+def page_embeddings():
+    """Replace the vocabulary Gather with its exact byte rows, supplied by the client.
+
+    The full table is 24 MiB but a description uses at most 77 rows. Keep the
+    original quantized bytes in independently compressed blocks of 64 tokens.
+    """
+    model = onnx.load(MODELS / "text.onnx")
+    graph = model.graph
+    table = next(x for x in graph.initializer if x.name == "text_model.embeddings.token_embedding.weight_quantized")
+    gather, = [n for n in graph.node if table.name in n.input]
+    if (gather.op_type != "Gather" or list(gather.input) != [table.name, "input_ids"]
+            or list(table.dims) != [49408, 512] or table.data_type != onnx.TensorProto.UINT8):
+        raise ValueError("Unexpected token embedding layout")
+    raw = table.raw_data
+    if len(raw) != 49408 * 512:
+        raise ValueError("Incomplete token embeddings")
+    block = 64 * 512
+    with zipfile.ZipFile(MODELS / "tokens.zip", "w") as archive:
+        for offset in range(0, len(raw), block):
+            # Quantized weights have a small, skewed alphabet. RLE avoids the
+            # cost of encoding short dictionary matches (about 2 MB saved).
+            encoder = zlib.compressobj(strategy=zlib.Z_RLE)
+            page = raw[offset:offset + block]
+            compressed = encoder.compress(page) + encoder.flush()
+            archive.writestr(zipfile.ZipInfo(f"{offset // block}.z"), compressed)
+    with zipfile.ZipFile(MODELS / "tokens.zip") as archive:
+        for offset in range(0, len(raw), block):
+            if zlib.decompress(archive.read(f"{offset // block}.z")) != raw[offset:offset + block]:
+                raise ValueError("Token page did not round-trip")
+    for node in graph.node:
+        for i, name in enumerate(node.input):
+            if name == gather.output[0]:
+                node.input[i] = "token_rows"
+    graph.input.append(onnx.helper.make_tensor_value_info(
+        "token_rows", onnx.TensorProto.UINT8, [1, "sequence_length", 512]
+    ))
+    graph.node.remove(gather)
+    graph.initializer.remove(table)
+    onnx.checker.check_model(model)
+    onnx.save(model, MODELS / "text.onnx")
+
+
 def prepare():
     if digest(ROOT / "core-engine/assets/merges.txt") != MERGES:
         raise ValueError("CLIP tokenizer data does not match the pinned model")
@@ -47,6 +91,7 @@ def prepare():
         onnx.utils.extract_model(
             str(full), str(MODELS / f"{tower}.onnx"), names, [f"{tower}_embeds"]
         )
+    page_embeddings()
 
 
 if __name__ == "__main__":

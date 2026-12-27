@@ -10,6 +10,7 @@ import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import android.util.Size
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
@@ -59,16 +60,30 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
         else activity.appSettings()
     }
 
+    override fun libraryStamp(): Any? {
+        // A partial selection can change without a MediaStore edit. Query
+        // those libraries every time, even when the volume generation matches.
+        if (Build.VERSION.SDK_INT < 30 || access() != Access.Full) return null
+        return runCatching {
+            MediaStore.getExternalVolumeNames(activity).takeIf { it.isNotEmpty() }?.associateWith { volume ->
+                MediaStore.getVersion(activity, volume) to MediaStore.getGeneration(activity, volume)
+            }
+        }.getOrNull()
+    }
+
     override suspend fun scan() = activity.readMedia()
 
     @Synchronized
     private fun asset(root: File, name: String): File {
         root.mkdirs()
         val file = File(root, name)
-        if (!file.isFile) {
+        // The app-private files can survive an upgrade. Check the APK asset
+        // length so the v1.0 text encoder is replaced by the smaller graph.
+        activity.assets.open(name).use { src ->
+            if (file.isFile && file.length() == src.available().toLong()) return file
             val temp = File.createTempFile("unpack-", ".tmp", root)
             try {
-                activity.assets.open(name).use { src -> temp.outputStream().use { dst -> src.copyTo(dst) } }
+                temp.outputStream().use { dst -> src.copyTo(dst, 64 * 1024) }
                 check(temp.renameTo(file))
             } finally {
                 temp.delete()

@@ -70,6 +70,12 @@ def tap(label):
     shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
+def hold(label):
+    x1, y1, x2, y2 = find(label)
+    x, y = str((x1 + x2) // 2), str((y1 + y2) // 2)
+    shell("input", "swipe", x, y, x, y, "800")
+
+
 def launch():
     shell("am", "start", "-W", "-n", f"{PACKAGE}/lilyflower.MainActivity")
 
@@ -114,15 +120,35 @@ def smoke(apk):
     tap("photo_1025.jpg")
     find("Favorite")
     capture("viewer")
+    tap("Zoom")
+    find("Reset")
+    capture("zoom")
+    tap("Reset")
+    find("Zoom")
     tap("Details")
     find("Sample date")
     capture("details")
     tap("Dismiss")
     tap("Close viewer")
+    tap("Clear query")
+    tap("Boat on water")
+    find("photo_124.jpg")
+    capture("second-query")
+    tap("Search filters")
+    find("Apply filters")
+    capture("filters")
+    tap("Dismiss")
     tap("Close search")
     tap("Albums")
     find("Coast")
     capture("albums")
+    tap("Photos")
+    hold("photo_1025.jpg")
+    find("1 selected")
+    tap("Select all")
+    find("15 selected")
+    capture("selection")
+    tap("Cancel selection")
     shell("am", "force-stop", PACKAGE)
     install_fixtures()
     for permission in ["READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO"]:
@@ -142,6 +168,8 @@ def smoke(apk):
     tap("Close viewer")
     tap("Close search")
     tap("Videos")
+    find("VID_0004.mp4")
+    capture("videos")
     tap("VID_0004.mp4")
     find("Play video")
     capture("player")
@@ -160,6 +188,17 @@ def smoke(apk):
     tap("Favorites")
     find("IMG_0001.jpg")
     capture("favorites")
+    # A full library may skip unchanged scans on resume. A newly scanned
+    # image while the app is backgrounded must invalidate that shortcut.
+    shell("input", "keyevent", "KEYCODE_HOME")
+    added = "/sdcard/DCIM/LilyTest/IMG_0005.jpg"
+    adb("push", "shared/sample/photo_1035.jpg", added)
+    shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+          "-d", f"file://{added}")
+    launch()
+    tap("Photos")
+    find("IMG_0005.jpg")
+    capture("refreshed")
     print("Android smoke test passed")
 
 

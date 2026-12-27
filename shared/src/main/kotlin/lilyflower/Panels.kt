@@ -10,7 +10,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.composables.icons.lucide.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,12 +24,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun PanelHost(app: Gallery, exitSample: () -> Unit) {
     val panel = app.panel ?: return
-    ModalBottomSheet(
-        onDismissRequest = { app.panel = null },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = ink.surface, contentColor = ink.onSurface,
-        sheetMaxWidth = 520.dp, dragHandle = null,
-    ) {
+    val dismiss = { app.panel = null }
+    @Composable fun Body() {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 24.dp)) {
             when (panel) {
@@ -34,6 +35,21 @@ fun PanelHost(app: Gallery, exitSample: () -> Unit) {
                 Panel.Details -> app.detail?.let { DetailsPanel(app, it) }
             }
         }
+    }
+    if (app.platform.desktop) {
+        Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.padding(16.dp).widthIn(max = 520.dp).fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp), color = ink.surface, contentColor = ink.onSurface) {
+                Body()
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = dismiss,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = ink.surface, contentColor = ink.onSurface,
+            sheetMaxWidth = 520.dp, dragHandle = null,
+        ) { Body() }
     }
 }
 
@@ -95,7 +111,7 @@ private fun SettingsPanel(app: Gallery, exitSample: () -> Unit) {
             app.platform.manageAccess()
         }
         Setting(Lucide.RefreshCw, "Refresh library") {
-            app.refresh++
+            app.refreshLibrary()
             app.panel = null
         }
     }
@@ -146,7 +162,8 @@ private fun LayoutPanel(app: Gallery) {
             val color = if (chosen) ink.primary else ink.onSurfaceVariant
             Column(Modifier.weight(1f).clip(RoundedCornerShape(13.dp))
                 .background(if (chosen) ink.primaryContainer else ink.surfaceContainer)
-                .clickable { prefs.layout(prefs.order, n) }.padding(9.dp),
+                .semantics { selected = chosen }
+                .clickable(role = Role.RadioButton) { prefs.layout(prefs.order, n) }.padding(vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Canvas(Modifier.size(32.dp)) {
                     val width = size.width / n
@@ -163,7 +180,8 @@ private fun LayoutPanel(app: Gallery) {
     PanelLabel("Sort by")
     Order.entries.forEach { order ->
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .clickable { prefs.layout(order, prefs.columns) }.padding(vertical = 13.dp),
+            .semantics { selected = prefs.order == order }
+            .clickable(role = Role.RadioButton) { prefs.layout(order, prefs.columns) }.padding(vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(order.label, Modifier.weight(1f), style = type.bodyLarge)
             if (prefs.order == order) Icon(Lucide.Check, "Selected", Modifier.size(20.dp), ink.primary)
@@ -180,14 +198,16 @@ private fun DetailsPanel(app: Gallery, item: Media) {
     PanelTitle("Details", app)
     SelectionContainer {
         Column {
-            Column(Modifier.fillMaxWidth().background(ink.surfaceContainer, RoundedCornerShape(18.dp)).padding(17.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Lucide.CalendarDays, null, Modifier.size(18.dp), ink.primary)
-                    Text(item.source.label, style = type.labelMedium, color = ink.primary)
+            Row(Modifier.fillMaxWidth().background(ink.surfaceContainer, RoundedCornerShape(18.dp)).padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                Box(Modifier.size(44.dp).background(ink.primaryContainer, RoundedCornerShape(14.dp)), Alignment.Center) {
+                    Icon(Lucide.CalendarDays, null, Modifier.size(22.dp), ink.onPrimaryContainer)
                 }
-                Spacer(Modifier.height(7.dp))
-                Text(item.dateLabel, style = type.titleMedium)
-                Text(item.timeLabel, style = type.bodyMedium, color = ink.onSurfaceVariant)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(item.source.label, style = type.labelMedium, color = ink.primary)
+                    Text(item.dateLabel, style = type.titleMedium)
+                    Text(item.timeLabel, style = type.bodyMedium, color = ink.onSurfaceVariant)
+                }
             }
             Spacer(Modifier.height(13.dp))
             val facts = buildMap {

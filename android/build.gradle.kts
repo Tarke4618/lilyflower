@@ -4,6 +4,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+val abiPackages = providers.gradleProperty("abiPackages").isPresent
+val requestedAbis = providers.environmentVariable("LILY_ABIS").orNull?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "io.github.tarke4618.lilyflower"
     compileSdk = 36
@@ -15,13 +19,21 @@ android {
         targetSdk = 36
         versionCode = providers.gradleProperty("lilyflowerCode").get().toInt()
         versionName = project.version.toString()
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
-            providers.environmentVariable("LILY_ABIS").orNull?.takeIf { it.isNotBlank() }?.let {
+        if (!abiPackages) ndk {
+            abiFilters += supportedAbis
+            requestedAbis?.let {
                 abiFilters.retainAll(it.trim().split(Regex("\\s+")).toSet())
                 require(abiFilters.isNotEmpty()) { "LILY_ABIS must include a supported Android ABI" }
             }
         }
+    }
+    // Release CI also builds a smaller, standalone download for ARM64 phones.
+    if (abiPackages) splits.abi {
+        require(requestedAbis == null) { "Unset LILY_ABIS when building all APKs" }
+        isEnable = true
+        reset()
+        include(*supportedAbis.toTypedArray())
+        isUniversalApk = true
     }
     sourceSets.getByName("main") {
         java.srcDir("../shared/src/main/kotlin")
@@ -47,6 +59,9 @@ android {
     }
     packaging {
         jniLibs.useLegacyPackaging = true
+        // The universal split includes every ABI found in dependencies. The
+        // ONNX AAR also carries 32-bit x86, for which there is no Rust engine.
+        jniLibs.excludes += "**/x86/**"
         resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1")
     }
 }

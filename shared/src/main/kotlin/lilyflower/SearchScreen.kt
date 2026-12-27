@@ -14,11 +14,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
@@ -62,18 +64,25 @@ fun SearchHeader(app: Gallery, listing: Listing, space: Dp) {
                 app.panel = Panel.Filters
             }
         }
-        if (filters != Filters()) {
+        if (screen.query.isNotBlank() || filters != Filters()) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                fun apply(next: Filters) { app.state = screen.copy(filters = next) }
-                if (filters.kind != Kind.All) Pill(filters.kind.label, true, Lucide.X) {
-                    apply(filters.copy(kind = Kind.All, length = Length.Any))
+                fun apply(next: Filters) {
+                    focus.clearFocus()
+                    app.state = screen.copy(filters = next)
                 }
-                if (filters.favorites) Pill("Favorites", true, Lucide.X) { apply(filters.copy(favorites = false)) }
                 filters.color?.let { Pill(it.name, true, Lucide.X) { apply(filters.copy(color = null)) } }
                 filters.year?.let { Pill("$it", true, Lucide.X) { apply(filters.copy(year = null)) } }
                 if (filters.length != Length.Any) Pill(filters.length.label, true, Lucide.X) {
                     apply(filters.copy(length = Length.Any))
+                }
+                for (kind in Kind.entries) {
+                    Pill(kind.label, filters.kind == kind) {
+                        apply(filters.copy(kind = kind, length = if (kind == Kind.Videos) filters.length else Length.Any))
+                    }
+                }
+                Pill("Favorites", filters.favorites, Lucide.Heart) {
+                    apply(filters.copy(favorites = !filters.favorites))
                 }
             }
         }
@@ -83,7 +92,9 @@ fun SearchHeader(app: Gallery, listing: Listing, space: Dp) {
             !visual -> Status("Searching names, albums and dates", Lucide.TextSearch)
             app.progress.working || app.progress.failed > 0 -> Status(app.progress.summary, Lucide.Sparkles)
         }
-        if (listing.busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+        Box(Modifier.fillMaxWidth().height(2.dp)) {
+            if (listing.busy) LinearProgressIndicator(Modifier.fillMaxSize())
+        }
     }
     LaunchedEffect(Unit) { requester.requestFocus() }
 }
@@ -101,32 +112,30 @@ private fun Status(text: String, icon: androidx.compose.ui.graphics.vector.Image
 fun SearchStart(app: Gallery, space: Dp) {
     val focus = LocalFocusManager.current
     val visual = app.prefs.visual && !app.progress.error
-    val examples = if (app.sample) listOf("A dog in a blanket", "Boat on water", "Pink flowers", "A city at sunset")
-        else listOf("Waves on a beach", "A birthday cake", "Dogs", "Sunset", "Mountains")
     fun filter(next: Filters) {
         focus.clearFocus()
         app.state = app.state.copy(filters = next)
     }
+    fun describe(words: String) {
+        focus.clearFocus()
+        app.state = app.state.copy(query = words)
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-        .padding(horizontal = space + 4.dp, vertical = 18.dp)) {
+        .padding(horizontal = space, vertical = 14.dp)) {
         if (visual) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Icon(Lucide.Sparkles, null, Modifier.size(22.dp), ink.primary)
                 Text("Try a description", style = type.headlineSmall)
             }
             Spacer(Modifier.height(12.dp))
-            Wrap {
-                examples.forEach { example ->
-                    Pill(example, false) {
-                        focus.clearFocus()
-                        app.state = app.state.copy(query = example)
+            if (app.sample) SampleIdeas(app, ::describe) else {
+                Wrap {
+                    for (example in listOf("Waves on a beach", "A birthday cake", "Dogs", "Sunset", "Mountains")) {
+                        Pill(example, false) { describe(example) }
                     }
                 }
             }
-            Spacer(Modifier.height(25.dp))
-            Text("By color", style = type.titleMedium)
-            Swatches(null) { filter(Filters(color = it)) }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(23.dp))
         }
         Text("Quick filters", style = type.titleMedium)
         Spacer(Modifier.height(10.dp))
@@ -134,15 +143,51 @@ fun SearchStart(app: Gallery, space: Dp) {
             Pill("Favorites", false, Lucide.Heart) { filter(Filters(favorites = true)) }
             Pill("Photos", false, Lucide.Image) { filter(Filters(kind = Kind.Photos)) }
             Pill("Videos", false, Lucide.Clapperboard) { filter(Filters(kind = Kind.Videos)) }
-            Pill("Today", false, Lucide.CalendarDays) {
-                focus.clearFocus()
-                app.state = app.state.copy(query = "Today")
+            Pill("Today", false, Lucide.CalendarDays) { describe("Today") }
+            Pill("Yesterday", false, Lucide.CalendarDays) { describe("Yesterday") }
+        }
+        if (visual) {
+            Spacer(Modifier.height(22.dp))
+            Text("By color", style = type.titleMedium)
+            Swatches(null) { filter(Filters(color = it)) }
+        }
+        Spacer(Modifier.height(18.dp))
+        HorizontalDivider(color = ink.outlineVariant)
+        Spacer(Modifier.height(15.dp))
+        Text("Try a file name, album or date like 2026-06-15.",
+            style = type.bodySmall, color = ink.onSurfaceVariant)
+        if (visual) Status("Visual search runs on this device.", Lucide.ShieldCheck)
+    }
+}
+
+@Composable
+private fun SampleIdeas(app: Gallery, describe: (String) -> Unit) {
+    val ideas = remember(app.items) {
+        val files = app.items.orEmpty().associateBy { it.name }
+        listOf(1025 to "A dog in a blanket", 124 to "Boat on water",
+            106 to "Pink flowers", 1067 to "A city at sunset").map { (id, text) ->
+            files["photo_$id.jpg"] to text
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val wide = maxWidth >= 660.dp
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            for (row in ideas.chunked(if (wide) 4 else 2)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    for ((file, text) in row) {
+                        Box(Modifier.weight(1f).height(if (wide) 135.dp else 96.dp)
+                            .clip(RoundedCornerShape(15.dp)).background(ink.surfaceContainerHigh)
+                            .clickable(role = Role.Button) { describe(text) }) {
+                            if (file != null) Thumbnail(app, file, if (wide) 320 else 384)
+                            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = .18f), Color.Black.copy(alpha = .81f)))))
+                            Text(text, Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 10.dp),
+                                style = type.labelLarge, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
             }
         }
-        Spacer(Modifier.height(24.dp))
-        Text("Search by file name, album, month, year or date (YYYY-MM-DD).",
-            style = type.bodySmall, color = ink.onSurfaceVariant)
-        if (visual) Status("Visual matches are calculated on this device.", Lucide.ShieldCheck)
     }
 }
 
@@ -154,15 +199,22 @@ fun Wrap(content: @Composable FlowRowScope.() -> Unit) {
 
 @Composable
 private fun Swatches(value: Swatch?, select: (Swatch?) -> Unit) {
-    FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-        for (color in Swatch.entries) {
-            val active = color == value
-            Box(Modifier.size(43.dp).clip(CircleShape).clickable(role = Role.RadioButton) {
-                select(if (active) null else color)
-            }.semantics { contentDescription = color.name; selected = active }, Alignment.Center) {
-                Box(Modifier.size(36.dp).then(if (active) Modifier.border(2.dp, ink.primary, CircleShape) else Modifier)
-                    .padding(4.dp).background(Color(color.rgb), CircleShape)
-                    .border(1.dp, Color.Gray.copy(alpha = .2f), CircleShape))
+    BoxWithConstraints(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(top = 6.dp)) {
+        val columns = if (maxWidth >= 550.dp) 12 else 6
+        Column {
+            for (row in Swatch.entries.chunked(columns)) {
+                Row(Modifier.fillMaxWidth()) {
+                    for (color in row) {
+                        val active = color == value
+                        Box(Modifier.weight(1f).height(48.dp).clip(CircleShape).clickable(role = Role.RadioButton) {
+                            select(if (active) null else color)
+                        }.semantics { contentDescription = color.name; selected = active }, Alignment.Center) {
+                            Box(Modifier.size(40.dp).then(if (active) Modifier.border(2.dp, ink.primary, CircleShape) else Modifier)
+                                .padding(5.dp).background(Color(color.rgb), CircleShape)
+                                .border(1.dp, Color.Gray.copy(alpha = .24f), CircleShape))
+                        }
+                    }
+                }
             }
         }
     }

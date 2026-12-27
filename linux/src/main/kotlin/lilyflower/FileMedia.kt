@@ -3,6 +3,7 @@ package lilyflower
 import com.drew.imaging.ImageMetadataReader
 import com.drew.metadata.exif.ExifIFD0Directory
 import com.drew.metadata.exif.ExifSubIFDDirectory
+import com.drew.metadata.jpeg.JpegDirectory
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.File
@@ -56,33 +57,39 @@ internal class FileMedia {
 
     private fun metadata(file: File) = runCatching { ImageMetadataReader.readMetadata(file) }.getOrNull()
 
-    fun inspect(file: File): Media? {
+    fun isVideo(file: File): Boolean? {
         val extension = file.extension.lowercase()
-        val video = extension in videos
-        if (!video && extension !in photos) return null
+        return when (extension) {
+            in videos -> true
+            in photos -> false
+            else -> null
+        }
+    }
+
+    fun inspect(file: File, video: Boolean): FileInfo {
         val details = if (video) probe(file) else emptyMap()
+        val meta = if (video) null else metadata(file)
         val captured = if (video) {
             details["TAG:creation_time"]?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
         } else {
-            metadata(file)?.getFirstDirectoryOfType(ExifSubIFDDirectory::class.java)
+            meta?.getFirstDirectoryOfType(ExifSubIFDDirectory::class.java)
                 ?.getDateOriginal(TimeZone.getDefault())?.time
         }?.takeIf { it > 0 }
+        val orientation = meta?.getFirstDirectoryOfType(ExifIFD0Directory::class.java)
+            ?.getInteger(ExifIFD0Directory.TAG_ORIENTATION)?.takeIf { it in 1..8 } ?: 1
+        val jpeg = meta?.getFirstDirectoryOfType(JpegDirectory::class.java)
         val (width, height) = if (video) {
             (details["width"]?.toIntOrNull() ?: 0) to (details["height"]?.toIntOrNull() ?: 0)
+        } else if (jpeg != null && jpeg.containsTag(JpegDirectory.TAG_IMAGE_WIDTH) &&
+            jpeg.containsTag(JpegDirectory.TAG_IMAGE_HEIGHT)) {
+            jpeg.imageWidth to jpeg.imageHeight
         } else {
             withReader(file) { it.getWidth(0) to it.getHeight(0) } ?: (0 to 0)
         }
-        val changed = file.lastModified()
-        val source = when {
-            captured != null -> Timestamp.Captured
-            changed > 0 -> Timestamp.Modified
-            else -> Timestamp.Unknown
-        }
-        val mime = runCatching { Files.probeContentType(file.toPath()) }.getOrNull() ?: extension.uppercase()
-        return Media(
-            file.toURI().toASCIIString(), file.name, file.parentFile.name.ifBlank { "/" },
-            file.parent, video, captured ?: changed, source, changed, file.length(), width, height,
-            ((details["duration"]?.toDoubleOrNull() ?: 0.0) * 1000).toLong(), mime,
+        val mime = runCatching { Files.probeContentType(file.toPath()) }.getOrNull() ?: file.extension.uppercase()
+        return FileInfo(
+            captured ?: 0L, width, height,
+            ((details["duration"]?.toDoubleOrNull() ?: 0.0) * 1000).toLong(), mime, orientation,
         )
     }
 
@@ -112,11 +119,7 @@ internal class FileMedia {
                 val factor = (maxOf(reader.getWidth(0), reader.getHeight(0)) / edge).coerceAtLeast(1)
                 reader.read(0, reader.defaultReadParam.apply { setSourceSubsampling(factor, factor, 0, 0) })
             }
-            if (source != null) {
-                val direction = metadata(file)?.getFirstDirectoryOfType(ExifIFD0Directory::class.java)
-                    ?.getInteger(ExifIFD0Directory.TAG_ORIENTATION) ?: 1
-                return scale(source, edge, direction)
-            }
+            if (source != null) return scale(source, edge, media.orientation)
         }
         val seek = if (media.video) arrayOf("-ss", (minOf(media.duration / 4000.0, 3.0)).toString()) else emptyArray()
         return ffmpeg(
@@ -144,7 +147,7 @@ internal class FileMedia {
                 6, 7 -> Math.PI / 2
                 else -> 0.0
             })
-            if (orientation in setOf(2, 4, 5, 7)) g.scale(-1.0, 1.0)
+            if (orientation == 2 || orientation == 4 || orientation == 5 || orientation == 7) g.scale(-1.0, 1.0)
             g.translate(-w / 2.0, -h / 2.0)
             g.drawImage(image, 0, 0, w, h, null)
         } finally {

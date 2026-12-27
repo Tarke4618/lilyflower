@@ -1,5 +1,6 @@
 package lilyflower
 
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -12,7 +13,10 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 enum class Access { None, Limited, Full, Sample }
@@ -34,11 +38,12 @@ data class Media(
     val height: Int = 0,
     val duration: Long = 0,
     val mime: String = "",
+    val orientation: Int = 1,
 ) {
     val revision = "$uri|$changed|$bytes"
-    val date: LocalDateTime? = if (source == Timestamp.Unknown) null else
+    val date: LocalDateTime? get() = if (source == Timestamp.Unknown) null else
         Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDateTime()
-    val day: LocalDate? get() = date?.toLocalDate()
+    val day: LocalDate? = date?.toLocalDate()
     val sample get() = source == Timestamp.Sample
     val dimensions get() = if (width > 0 && height > 0) "$width × $height" else null
     val dateLabel get() = date?.format(longDate) ?: "Date unavailable"
@@ -88,6 +93,8 @@ interface Platform {
     fun access(): Access
     fun requestAccess()
     fun manageAccess()
+    /** A non-null value may be reused only for the same complete, accessible library. */
+    fun libraryStamp(): Any? = null
     suspend fun scan(): List<Media>
     fun sampleFile(name: String): File
     fun modelFile(name: String): File
@@ -100,6 +107,9 @@ interface Platform {
 
     @Composable
     fun SystemBars(dark: Boolean) = Unit
+
+    @Composable
+    fun Scrollbar(state: LazyGridState, modifier: Modifier) = Unit
 
     @Composable
     fun Video(item: Media, modifier: Modifier)
@@ -140,8 +150,14 @@ fun Platform.samples(): List<Media> = samples.mapIndexed { i, (id, album) -> sam
 /** Decodes are bounded independently from the one-at-a-time ML worker. */
 class Thumbnails(private val platform: Platform) {
     private val workers = Dispatchers.IO.limitedParallelism(3)
-    private val limit = minOf(32L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 8)
-    private val cache = LinkedHashMap<String, ImageBitmap>(32, .75f, true)
+    // A grid cell, an album and the viewer can ask for the same preview.
+    // Bounded stripes keep simultaneous requests from decoding it twice.
+    private val pending = Array(32) { Mutex() }
+    private val limit = minOf(24L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 8)
+    private data class Preview(val revision: String, val image: ImageBitmap, val edge: Int) {
+        val bytes = image.width.toLong() * image.height * 4
+    }
+    private val cache = LinkedHashMap<String, Preview>(32, .75f, true)
     private var used = 0L
     private var generation = 0
 
@@ -151,27 +167,47 @@ class Thumbnails(private val platform: Platform) {
         cache.clear()
     }
 
-    private val ImageBitmap.bytes get() = width.toLong() * height * 4
-
-    suspend fun load(item: Media, full: Boolean = false): ImageBitmap? = withContext(workers) {
-        val key = item.revision
-        val token = synchronized(this@Thumbnails) {
-            if (!full) cache[key]?.let { return@withContext it }
-            generation
-        }
-        val image = try {
-            platform.decode(item, if (full) 2880 else 420, full)
-        } catch (_: Exception) {
-            null
-        } ?: return@withContext null
-        synchronized(this@Thumbnails) {
-            if (token != generation) return@withContext null
-            if (!full && !cache.containsKey(key) && image.bytes <= limit) {
-                cache[key] = image
-                used += image.bytes
-                while (used > limit) used -= cache.remove(cache.keys.first())!!.bytes
+    @Synchronized fun retain(available: Map<String, Media>) {
+        generation++
+        val iterator = cache.entries.iterator()
+        while (iterator.hasNext()) {
+            val (uri, preview) = iterator.next()
+            if (available[uri]?.revision != preview.revision) {
+                used -= preview.bytes
+                iterator.remove()
             }
         }
-        image
+    }
+
+    @Synchronized fun peek(item: Media, edge: Int = 224): ImageBitmap? =
+        cache[item.uri]?.takeIf { it.revision == item.revision && it.edge >= edge }?.image
+
+    suspend fun load(item: Media, full: Boolean = false, edge: Int = if (full) 2880 else 384): ImageBitmap? {
+        if (full) return withContext(workers) { decode(item, edge, true) }
+        peek(item, edge)?.let { return it }
+        return withContext(workers) {
+            pending[item.uri.hashCode() and pending.lastIndex].withLock {
+                peek(item, edge)?.let { return@withLock it }
+                val token = synchronized(this@Thumbnails) { generation }
+                val image = decode(item, edge, false) ?: return@withLock null
+                synchronized(this@Thumbnails) {
+                    val preview = Preview(item.revision, image, edge)
+                    if (token == generation && preview.bytes <= limit) {
+                        used -= cache.put(item.uri, preview)?.bytes ?: 0
+                        used += preview.bytes
+                        while (used > limit) used -= cache.remove(cache.keys.first())!!.bytes
+                    }
+                }
+                image
+            }
+        }
+    }
+
+    private fun decode(item: Media, edge: Int, full: Boolean) = try {
+        platform.decode(item, edge, full)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 }

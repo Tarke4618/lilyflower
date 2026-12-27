@@ -36,6 +36,58 @@ class GalleryTest {
         assertEquals(listOf(pic), results(files, global.copy(query = "portrait.jpg"), Order.Recent, emptySet()))
     }
 
+    @Test fun timelineRangesKeepPagerOrderAndAlbumPreviewsAreBounded() {
+        val photos = (1..8).map { i -> pic.copy(uri = "file:/$i", time = noon + i) }
+        val others = listOf(clip, pic.copy(uri = "file:/unknown", time = 0, source = Timestamp.Unknown))
+        val all = photos + others
+        val camera = albums(all).first()
+        assertEquals(9, camera.count)
+        assertEquals(photos.takeLast(3).reversed(), camera.covers)
+        for (order in listOf(Order.Oldest, Order.Recent)) {
+            val list = results(all, Browser(searching = true), order, emptySet())
+            val groups = timeline(list)
+            assertEquals(3, groups.size)
+            assertEquals(list, groups.flatMap { group ->
+                list.subList(group.start, group.start + group.size).also { range ->
+                    assertTrue(range.all { it.day == group.day })
+                }
+            })
+            assertNull(groups.last().day)
+        }
+    }
+
+    @Test fun reliableLibraryStampsSkipUnchangedScansAndManualRefreshAlwaysReads() = runBlocking {
+        val tmp = Files.createTempDirectory("lilyflower-generation").toFile()
+        try {
+            var scans = 0
+            var stamp: Long? = 1
+            val platform = object : Platform by LinuxPlatform(data = tmp) {
+                override fun libraryStamp() = stamp
+                override suspend fun scan(): List<Media> {
+                    scans++
+                    return files
+                }
+            }
+            val gallery = Gallery(platform, Access.Full, Preferences(platform))
+            gallery.load()
+            gallery.load()
+            assertEquals(1, scans)
+            gallery.refreshLibrary()
+            gallery.load()
+            assertEquals(2, scans)
+            stamp = 2
+            gallery.load()
+            assertEquals(3, scans)
+            stamp = null
+            gallery.load()
+            gallery.load()
+            assertEquals(5, scans)
+        } finally {
+            tmp.deleteRecursively()
+        }
+        Unit
+    }
+
     @Test fun datesAreLocalAndSourceIsPreserved() {
         assertEquals("12:13:41 PM", pic.timeLabel)
         assertEquals("Today", dayTitle(pic.day, now))
@@ -126,5 +178,61 @@ class GalleryTest {
         } finally {
             tmp.deleteRecursively()
         }
+    }
+
+    @Test fun metadataCacheSurvivesReopenAndTracksReplacementRemovalAndDamage() = runBlocking {
+        val tmp = Files.createTempDirectory("lilyflower-cache").toFile()
+        try {
+            val root = File(tmp, "写真 à la plage").apply { mkdir() }
+            val data = File(tmp, ".private")
+            val platform = LinuxPlatform(root, data)
+            val path = platform.sampleFile("photo_1003.jpg").copyTo(File(root, "portrait.jpg"))
+            val cache = File(data, "metadata-v1.bin")
+            val initial = platform.scan().single()
+            assertEquals("853 × 1280", initial.dimensions)
+            assertTrue(cache.isFile)
+            val stamp = Files.getLastModifiedTime(cache.toPath())
+            assertEquals(initial, LinuxPlatform(root, data).scan().single())
+            assertEquals(stamp, Files.getLastModifiedTime(cache.toPath()))
+            platform.sampleFile("photo_124.jpg").copyTo(path, overwrite = true)
+            val changed = platform.scan().single()
+            assertEquals("1280 × 853", changed.dimensions)
+            assertNotEquals(initial.revision, changed.revision)
+            cache.writeBytes(byteArrayOf(1, 2, 3))
+            assertEquals(changed, platform.scan().single())
+            assertTrue(path.delete())
+            assertTrue(platform.scan().isEmpty())
+            assertFalse(cache.readText().contains(path.name))
+            assertTrue(LinuxPlatform(root, data).scan().isEmpty())
+        } finally {
+            tmp.deleteRecursively()
+        }
+        Unit
+    }
+
+    @Test fun thumbnailCacheReusesLargerImagesAndRetiresChangedOrMissingOnes() = runBlocking {
+        val tmp = Files.createTempDirectory("lilyflower-thumbnails").toFile()
+        try {
+            val platform = LinuxPlatform(data = tmp)
+            val item = platform.sampleItem(106)
+            val second = platform.sampleItem(124)
+            val thumbnails = Thumbnails(platform)
+            val small = assertNotNull(thumbnails.load(item, edge = 224))
+            assertSame(small, thumbnails.load(item, edge = 224))
+            val large = assertNotNull(thumbnails.load(item, edge = 384))
+            assertNotSame(small, large)
+            assertSame(large, thumbnails.load(item, edge = 224))
+            assertNotNull(thumbnails.load(second))
+            thumbnails.retain(mapOf(item.uri to item))
+            assertSame(large, thumbnails.peek(item))
+            assertNull(thumbnails.peek(second))
+            val edited = item.copy(changed = 2)
+            assertNull(thumbnails.peek(edited))
+            thumbnails.retain(mapOf(edited.uri to edited))
+            assertNull(thumbnails.peek(item))
+        } finally {
+            tmp.deleteRecursively()
+        }
+        Unit
     }
 }

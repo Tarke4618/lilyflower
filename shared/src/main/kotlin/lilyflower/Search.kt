@@ -40,6 +40,7 @@ private val months = Month.entries.flatMap { month ->
 }.toMap()
 private val yearPattern = Regex("(?:19|20)\\d{2}")
 private val datePattern = Regex("\\d{4}-\\d{2}-\\d{2}")
+private val spaces = Regex("\\s+")
 private val extensions = setOf("jpg", "jpeg", "png", "webp", "heic", "gif", "mp4", "mkv", "mov", "webm")
 
 /** Separate explicit date/type constraints from the description sent to TinyCLIP. */
@@ -48,12 +49,13 @@ class Query(text: String, today: LocalDate = LocalDate.now()) {
     private var month: Int? = null
     private var year: Int? = null
     private var kind = Kind.All
-    private var favorites = false
+    var favorites = false
+        private set
     private val words = mutableListOf<String>()
     val description: String
 
     init {
-        for (token in text.trim().lowercase(Locale.ROOT).split(Regex("\\s+"))) {
+        for (token in text.trim().lowercase(Locale.ROOT).split(spaces)) {
             when {
                 token.isBlank() -> Unit
                 token == "today" -> day = today
@@ -64,9 +66,9 @@ class Query(text: String, today: LocalDate = LocalDate.now()) {
                     val date = runCatching { LocalDate.parse(token) }.getOrNull()
                     if (date == null) words.add(token) else day = date
                 }
-                token in listOf("photos", "images") -> kind = Kind.Photos
-                token in listOf("video", "videos") -> kind = Kind.Videos
-                token in listOf("favorites", "favourites") -> favorites = true
+                token == "photos" || token == "images" -> kind = Kind.Photos
+                token == "video" || token == "videos" -> kind = Kind.Videos
+                token == "favorites" || token == "favourites" -> favorites = true
                 else -> words.add(token)
             }
         }
@@ -96,12 +98,45 @@ data class Browser(
     val filters: Filters = Filters(),
 )
 
-data class Album(val title: String, val folder: String, val cover: Media, val count: Int)
+data class Album(val title: String, val folder: String, val covers: List<Media>, val count: Int) {
+    val cover get() = covers.first()
+}
 
-fun albums(items: List<Media>): List<Album> = items.groupBy { it.folder }.map { (folder, media) ->
-    val cover = media.maxBy { it.time }
-    Album(cover.album, folder, cover, media.size)
-}.sortedByDescending { it.cover.time }
+/** Keep at most three previews per album, regardless of library size. */
+fun albums(items: List<Media>): List<Album> {
+    class Folder {
+        val covers = ArrayList<Media>(3)
+        var count = 0
+    }
+    val folders = linkedMapOf<String, Folder>()
+    for (item in items) {
+        val folder = folders.getOrPut(item.folder) { Folder() }
+        folder.count++
+        val covers = folder.covers
+        val pos = covers.indexOfFirst { it.time < item.time }
+        if (pos >= 0) {
+            if (covers.size == 3) covers.removeAt(2)
+            covers.add(pos, item)
+        } else if (covers.size < 3) covers.add(item)
+    }
+    return folders.map { (path, f) -> Album(f.covers.first().album, path, f.covers, f.count) }
+        .sortedByDescending { it.cover.time }
+}
+
+data class DayGroup(val day: LocalDate?, val start: Int, val size: Int)
+
+/** Items are already chronological. Store ranges into the original list so
+ * the grid and pager can share it without another list for every day. */
+fun timeline(files: List<Media>): List<DayGroup> = buildList {
+    var start = 0
+    while (start < files.size) {
+        val day = files[start].day
+        var end = start + 1
+        while (end < files.size && files[end].day == day) end++
+        add(DayGroup(day, start, end - start))
+        start = end
+    }
+}
 
 /** Metadata remains searchable while indexing is disabled, incomplete, or unavailable. */
 fun results(
@@ -111,11 +146,14 @@ fun results(
     favorites: Set<String>,
     colors: (Media) -> Int = { 0 },
     scores: ((List<Media>) -> FloatArray)? = null,
+    query: Query = Query(state.query),
+    newestFirst: Boolean = false,
 ): List<Media> {
     val filters = state.filters
-    val query = Query(state.query)
+    val rank = query.visual && scores != null
+    val needFavorites = state.section == Section.Favorites || query.favorites || filters.favorites
     val visible = items.filter { item ->
-        val starred = item.uri in favorites
+        val starred = needFavorites && item.uri in favorites
         val inSection = when {
             state.searching -> true
             state.album != null -> item.folder == state.album
@@ -132,10 +170,10 @@ fun results(
                 Length.Any -> true
                 Length.Short -> item.video && item.duration in 1L..<60_000L
                 Length.Long -> item.video && item.duration >= 60_000
-            }
+            } && (rank || query.description.isEmpty() || query.literal(item))
     }
     if (visible.isEmpty()) return emptyList()
-    if (query.visual && scores != null) {
+    if (rank) {
         val similarity = scores(visible)
         val floor = maxOf(.19f, (similarity.maxOrNull() ?: 0f) - .075f)
         return visible.indices.mapNotNull { i ->
@@ -146,11 +184,10 @@ fun results(
             }
         }.sortedByDescending { it.second }.map { it.first }
     }
-    val matches = if (query.description.isEmpty()) visible else visible.filter(query::literal)
     return when (order) {
-        Order.Recent -> matches.sortedByDescending { it.time }
-        Order.Oldest -> matches.sortedWith(compareBy<Media> { it.day == null }.thenBy { it.time })
-        Order.Size -> matches.sortedByDescending { it.bytes }
-        Order.Name -> matches.sortedBy { it.name.lowercase(Locale.ROOT) }
+        Order.Recent -> if (newestFirst) visible else visible.sortedByDescending { it.time }
+        Order.Oldest -> visible.sortedWith(compareBy<Media> { it.day == null }.thenBy { it.time })
+        Order.Size -> visible.sortedByDescending { it.bytes }
+        Order.Name -> visible.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
 }

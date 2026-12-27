@@ -3,6 +3,9 @@ use std::collections::HashMap;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub const DIM: usize = 512;
+const BLOCK: usize = 32;
+const BLOCKS: usize = DIM / BLOCK;
+const PACKED: usize = DIM + BLOCKS * 4;
 
 // The order matches Swatch in the UI. Neutral tones and dark oranges get
 // their own buckets before classifying chromatic pixels by hue.
@@ -65,6 +68,117 @@ fn unit(mut vector: Vec<f32>) -> Result<Vec<f32>> {
     Ok(vector)
 }
 
+// Only stored image features are quantized. TinyCLIP has a few large outliers;
+// scaling each group separately keeps them from drowning out smaller features.
+fn pack(vector: &[f32]) -> Result<[u8; PACKED]> {
+    if vector.len() != DIM || vector.iter().any(|x| !x.is_finite()) {
+        return Err("Invalid TinyCLIP vector".into());
+    }
+    let mut bytes = [0u8; PACKED];
+    let mut scales = [0f32; BLOCKS];
+    let mut norm = 0.0;
+    for (i, block) in vector.as_chunks::<BLOCK>().0.iter().enumerate() {
+        let max = block.iter().fold(0f32, |m, x| m.max(x.abs()));
+        if max <= f32::EPSILON {
+            continue;
+        }
+        let scale = max / 127.0;
+        scales[i] = scale;
+        let mut squared = 0i32;
+        for (j, value) in block.iter().enumerate() {
+            let q = (value / scale).round() as i8;
+            bytes[i * BLOCK + j] = q as u8;
+            squared += (q as i32) * (q as i32);
+        }
+        norm += squared as f32 * scale * scale;
+    }
+    if norm == 0.0 || !norm.is_finite() {
+        return Err("Empty or out-of-range TinyCLIP vector".into());
+    }
+    let inverse = norm.sqrt().recip();
+    for (dst, scale) in bytes[DIM..].as_chunks_mut::<4>().0.iter_mut().zip(scales) {
+        *dst = (scale * inverse).to_le_bytes();
+    }
+    Ok(bytes)
+}
+
+fn cosine(bytes: &[u8], query: &[f32]) -> Result<f32> {
+    if bytes.len() != PACKED {
+        return Err("Invalid index record".into());
+    }
+    let mut score = 0.0;
+    for ((block, q), scale) in bytes[..DIM]
+        .as_chunks::<BLOCK>()
+        .0
+        .iter()
+        .zip(query.as_chunks::<BLOCK>().0)
+        .zip(bytes[DIM..].as_chunks::<4>().0)
+    {
+        // Independent lanes let the compiler vectorize the dot product.
+        let mut sum = [0f32; 8];
+        for i in 0..BLOCK {
+            sum[i % 8] += (block[i] as i8 as f32) * q[i];
+        }
+        score += sum.iter().sum::<f32>() * f32::from_le_bytes(*scale);
+    }
+    Ok(score)
+}
+
+fn prepare(db: &mut Connection) -> Result<()> {
+    let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version == 2 {
+        return Ok(());
+    }
+    if version != 0 {
+        return Err("Unsupported index version".into());
+    }
+    let tx = db.transaction()?;
+    let legacy: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='media')",
+        [],
+        |row| row.get(0),
+    )?;
+    if legacy {
+        tx.execute_batch("ALTER TABLE media RENAME TO previous_media;")?;
+    }
+    tx.execute_batch(&format!(
+        "CREATE TABLE media (
+             id TEXT PRIMARY KEY NOT NULL, colors INTEGER NOT NULL,
+             vector BLOB NOT NULL CHECK(length(vector) = {PACKED})
+         ) WITHOUT ROWID;"
+    ))?;
+    // v1.0 stored raw floats. Migrate in a single transaction, one row at a
+    // time, so upgrades do not have to decode every photo and video again.
+    if legacy {
+        let mut read = tx.prepare("SELECT id, colors, vector FROM previous_media")?;
+        let mut write = tx.prepare("INSERT INTO media VALUES (?, ?, ?)")?;
+        let mut rows = read.query([])?;
+        let mut values = [0f32; DIM];
+        while let Some(row) = rows.next()? {
+            let bytes = row.get_ref(2)?.as_blob()?;
+            if bytes.len() != DIM * 4 {
+                continue;
+            }
+            for (v, b) in values.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                *v = f32::from_le_bytes(*b);
+            }
+            if let Ok(packed) = pack(&values) {
+                write.execute(params![
+                    row.get_ref(0)?.as_str()?,
+                    row.get::<_, i32>(1)?,
+                    packed.as_slice()
+                ])?;
+            }
+        }
+    }
+    tx.execute_batch("DROP TABLE IF EXISTS previous_media; PRAGMA user_version = 2;")?;
+    tx.commit()?;
+    if legacy {
+        db.execute_batch("VACUUM;")?;
+    }
+    Ok(())
+}
+
 /// Keys contain the media identity and its revision, never the image itself.
 /// The caller sends a NUL-separated list (NUL is illegal in both paths and URIs).
 fn positions(keys: &str) -> HashMap<&str, usize> {
@@ -78,19 +192,30 @@ pub struct Index(Connection);
 
 impl Index {
     pub fn open(path: &str) -> Result<Self> {
-        let db = Connection::open(path)?;
+        let mut db = Connection::open(path)?;
+        db.execute_batch("PRAGMA secure_delete = ON;")?;
+        prepare(&mut db)?;
+        // This database is a regenerable cache. Bound WAL growth and avoid a
+        // full disk sync after processing every individual photograph.
         db.execute_batch(
-            "PRAGMA secure_delete = ON;
-             CREATE TABLE IF NOT EXISTS media (
-                 id TEXT PRIMARY KEY NOT NULL, colors INTEGER NOT NULL,
-                 vector BLOB NOT NULL CHECK(length(vector) = 2048)
-             );",
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA wal_autocheckpoint = 128;
+             PRAGMA journal_size_limit = 524288;",
         )?;
         Ok(Self(db))
     }
 
     /// Retire removed, modified, and newly inaccessible rows in one transaction.
     pub fn reconcile(&mut self, keys: &str) -> Result<Vec<i32>> {
+        if keys.is_empty() {
+            // Clear a whole library without copying all of its paths into RAM.
+            if self.0.execute("DELETE FROM media", [])? > 0 {
+                self.0
+                    .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
+            }
+            return Ok(Vec::new());
+        }
         let wanted = positions(keys);
         let mut colors = vec![-1; keys.split_terminator('\0').count()];
         let tx = self.0.transaction()?;
@@ -107,25 +232,25 @@ impl Index {
                 }
             }
         }
-        if !stale.is_empty() {
+        let removed = !stale.is_empty();
+        if removed {
             let mut remove = tx.prepare("DELETE FROM media WHERE id = ?")?;
             for key in stale {
                 remove.execute([key])?;
             }
         }
         tx.commit()?;
+        if removed {
+            self.0.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        }
         Ok(colors)
     }
 
     pub fn save(&self, key: &str, colors: i32, features: Vec<f32>) -> Result<()> {
-        let bytes: Vec<u8> = unit(features)?
-            .into_iter()
-            .flat_map(f32::to_le_bytes)
-            .collect();
-        self.0.execute(
-            "INSERT OR REPLACE INTO media (id, colors, vector) VALUES (?, ?, ?)",
-            params![key, colors, bytes],
-        )?;
+        let bytes = pack(&features)?;
+        self.0
+            .prepare_cached("INSERT OR REPLACE INTO media (id, colors, vector) VALUES (?, ?, ?)")?
+            .execute(params![key, colors, bytes.as_slice()])?;
         Ok(())
     }
 
@@ -133,22 +258,26 @@ impl Index {
     /// list. No gallery-sized in-memory copy of the embeddings is needed.
     pub fn scores(&self, keys: &str, query: Vec<f32>) -> Result<Vec<f32>> {
         let q = unit(query)?;
-        let wanted = positions(keys);
         let mut scores = vec![f32::NEG_INFINITY; keys.split_terminator('\0').count()];
-        let mut select = self.0.prepare("SELECT id, vector FROM media")?;
+        if scores.len() <= 32 {
+            let mut get = self
+                .0
+                .prepare_cached("SELECT vector FROM media WHERE id = ?")?;
+            for (result, id) in scores.iter_mut().zip(keys.split_terminator('\0')) {
+                if let Some(row) = get.query([id])?.next()? {
+                    *result = cosine(row.get_ref(0)?.as_blob()?, &q)?;
+                }
+            }
+            return Ok(scores);
+        }
+        let wanted = positions(keys);
+        let mut select = self.0.prepare_cached("SELECT id, vector FROM media")?;
         let mut cursor = select.query([])?;
         while let Some(row) = cursor.next()? {
             let Some(&i) = wanted.get(row.get_ref(0)?.as_str()?) else {
                 continue;
             };
-            let bytes = row.get_ref(1)?.as_blob()?;
-            scores[i] = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(&q)
-                .map(|(v, x)| f32::from_le_bytes(*v) * x)
-                .sum();
+            scores[i] = cosine(row.get_ref(1)?.as_blob()?, &q)?;
         }
         Ok(scores)
     }
@@ -180,6 +309,60 @@ mod tests {
         assert!(unit(vec![f32::NAN; DIM]).is_err());
         assert!(unit(vec![0.; DIM]).is_err());
         assert!(unit(vec![1.; 8]).is_err());
+        assert!(pack(&[f32::INFINITY; DIM]).is_err());
+        assert!(pack(&[f32::MAX; DIM]).is_err());
+        assert!(pack(&[0.; DIM]).is_err());
+        assert!(pack(&[1.; 4]).is_err());
+    }
+
+    #[test]
+    fn an_outlier_does_not_erase_other_blocks() -> Result<()> {
+        let mut image = vec![0.; DIM];
+        image[0] = 1.0;
+        image[DIM - 1] = -0.001;
+        let packed = pack(&image)?;
+        let mut query = vec![0.; DIM];
+        query[DIM - 1] = 1.;
+        assert!((cosine(&packed, &query)? + 0.001).abs() < 1e-7);
+        Ok(())
+    }
+
+    #[test]
+    fn migrates_float_index_without_losing_colors_or_ranking() -> Result<()> {
+        let mut raw = Connection::open_in_memory()?;
+        raw.execute_batch("CREATE TABLE media (id TEXT PRIMARY KEY, colors INTEGER, vector BLOB CHECK(length(vector) = 2048));")?;
+        let image = unit((0..DIM).map(|i| (i as f32).sin()).collect())?;
+        let blob: Vec<u8> = image.iter().flat_map(|v| v.to_le_bytes()).collect();
+        raw.execute("INSERT INTO media VALUES ('old', 5, ?)", [blob])?;
+        prepare(&mut raw)?;
+        prepare(&mut raw)?;
+        let mut db = Index(raw);
+        assert_eq!(db.reconcile("old\0new")?, [5, -1]);
+        let result = db.scores("old\0new", image)?;
+        assert!((result[0] - 1.0).abs() < 0.0001);
+        assert!(result[1].is_infinite());
+        Ok(())
+    }
+
+    #[test]
+    fn filtered_and_streamed_scores_agree_with_float_reference() -> Result<()> {
+        let db = Index::open(":memory:")?;
+        let query = unit((0..DIM).map(|i| (i as f32 * 0.73).cos()).collect())?;
+        let mut keys = Vec::new();
+        for i in 0..100 {
+            let k = format!("media{i}");
+            let v = unit((0..DIM).map(|j| ((i + j) as f32 * 0.72).sin()).collect())?;
+            let reference: f32 = v.iter().zip(&query).map(|(x, y)| x * y).sum();
+            db.save(&k, 1, v)?;
+            assert!((db.scores(&k, query.clone())?[0] - reference).abs() < 0.002);
+            keys.push(k);
+        }
+        keys.reverse();
+        let ranked = db.scores(&keys.join("\0"), query.clone())?;
+        for (key, score) in keys.iter().zip(ranked) {
+            assert_eq!(db.scores(key, query.clone())?[0], score);
+        }
+        Ok(())
     }
 
     #[test]

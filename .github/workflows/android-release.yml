@@ -44,32 +44,46 @@ jobs:
           cargo test --locked
       - name: Test offline search and build both distributions
         run: |
-          ./gradlew --no-daemon :linux:test :linux:distTar :android:lintRelease :android:assembleRelease
+          ./gradlew --no-daemon -PabiPackages :linux:test :linux:distTar :android:lintRelease :android:assembleRelease
       - name: Verify package, version, assets and offline manifest
         run: |
           version=$(sed -n 's/^lilyflowerVersion=//p' gradle.properties)
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             test "$GITHUB_REF_NAME" = "v$version"
           fi
-          apk=android/build/outputs/apk/release/android-release-unsigned.apk
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
-          grep -F "name='io.github.tarke4618.lilyflower'" "$RUNNER_TEMP/badging"
-          grep -F "versionName='$version'" "$RUNNER_TEMP/badging"
-          if grep -q 'android.permission.INTERNET' "$RUNNER_TEMP/badging"; then
-            echo "Offline builds cannot request Internet access" >&2
-            exit 1
-          fi
-          unzip -tq "$apk" assets/image.onnx assets/text.onnx
+          out=android/build/outputs/apk/release
+          apk="$out/android-universal-release-unsigned.apk"
+          arm="$out/android-arm64-v8a-release-unsigned.apk"
+          for file in "$apk" "$arm"; do
+            "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$file" > "$RUNNER_TEMP/badging"
+            grep -F "name='io.github.tarke4618.lilyflower'" "$RUNNER_TEMP/badging"
+            grep -F "versionName='$version'" "$RUNNER_TEMP/badging"
+            if grep -q 'android.permission.INTERNET' "$RUNNER_TEMP/badging"; then
+              echo "Offline builds cannot request Internet access" >&2
+              exit 1
+            fi
+            unzip -tq "$file" assets/image.onnx assets/text.onnx assets/tokens.zip
+            unzip -tq "$file" lib/arm64-v8a/liblilyflower_core.so lib/arm64-v8a/libonnxruntime.so
+          done
+          grep -Fx "native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/universal"
+          grep -Fx "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86_64'" "$RUNNER_TEMP/universal"
           for abi in arm64-v8a armeabi-v7a x86_64; do
             unzip -tq "$apk" "lib/$abi/liblilyflower_core.so" "lib/$abi/libonnxruntime.so"
           done
           mkdir package
           cp "$apk" package/unsigned.apk
+          cp "$arm" package/unsigned-arm64.apk
           cp "linux/build/distributions/lilyflower-$version-linux-x86_64.tar.gz" package/
           cp "docs/releases/$version.md" package/notes.md
           cd package
           tar -xzf "lilyflower-$version-linux-x86_64.tar.gz" --directory "$RUNNER_TEMP"
-          test -x "$RUNNER_TEMP/lilyflower-$version-linux-x86_64/bin/lilyflower"
+          app="$RUNNER_TEMP/lilyflower-$version-linux-x86_64"
+          test -x "$app/bin/lilyflower"
+          test -s "$app/lib/libonnxruntime.so"
+          test -s "$app/lib/libonnxruntime4j_jni.so"
+          test -s "$app/lib/liblilyflower_core.so"
+          unzip -tq "$app/models/tokens.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages
@@ -128,7 +142,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: packages
-      - name: Sign APK with the Lilyflower release certificate
+      - name: Sign both APKs with the Lilyflower release certificate
         env:
           STORE: ${{ secrets.LILYFLOWER_KEYSTORE_BASE64 }}
           PASSWORD: ${{ secrets.LILYFLOWER_STORE_PASSWORD }}
@@ -137,21 +151,24 @@ jobs:
           trap 'rm -f "$RUNNER_TEMP/release.p12"' EXIT
           printf '%s' "$STORE" | base64 --decode > "$RUNNER_TEMP/release.p12"
           tools="$ANDROID_HOME/build-tools/36.0.0"
-          apk="lilyflower-${GITHUB_REF_NAME#v}.apk"
-          "$tools/zipalign" -c -P 16 4 unsigned.apk
-          "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-key-alias lilyflower \
-            --ks-pass env:PASSWORD --v4-signing-enabled false --out "$apk" unsigned.apk
-          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/signature"
-          grep -Fx "Signer #1 certificate SHA-256 digest: 5b2f8486e8674466158e316cb0b7001559dfa3009f40d7054b2cf2ab9e84c6a8" "$RUNNER_TEMP/signature"
-          "$tools/zipalign" -c -P 16 4 "$apk"
-      - name: Publish the signed Android APK, Linux archive and checksums
+          for suffix in '' -arm64; do
+            apk="lilyflower-${GITHUB_REF_NAME#v}$suffix.apk"
+            "$tools/zipalign" -c -P 16 4 "unsigned$suffix.apk"
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-key-alias lilyflower \
+              --ks-pass env:PASSWORD --v4-signing-enabled false --out "$apk" "unsigned$suffix.apk"
+            "$tools/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/signature"
+            grep -Fx "Signer #1 certificate SHA-256 digest: 5b2f8486e8674466158e316cb0b7001559dfa3009f40d7054b2cf2ab9e84c6a8" "$RUNNER_TEMP/signature"
+            "$tools/zipalign" -c -P 16 4 "$apk"
+          done
+      - name: Publish the signed Android APKs, Linux archive and checksums
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=${GITHUB_REF_NAME#v}
           apk="lilyflower-$version.apk"
           linux="lilyflower-$version-linux-x86_64.tar.gz"
-          sha256sum "$apk" "$linux" > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" "$apk" "$linux" SHA256SUMS \
+          arm="lilyflower-$version-arm64.apk"
+          sha256sum "$apk" "$arm" "$linux" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "$apk" "$arm" "$linux" SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "Lilyflower $GITHUB_REF_NAME" \
             --notes-file notes.md

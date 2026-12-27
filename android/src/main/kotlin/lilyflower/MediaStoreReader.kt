@@ -1,7 +1,6 @@
 package lilyflower
 
 import android.Manifest.permission.*
-import android.content.ContentUris
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns as Columns
@@ -11,6 +10,9 @@ import kotlinx.coroutines.ensureActive
 /** Query each collection independently: Android can grant photos but not videos. */
 suspend fun MainActivity.readMedia(): List<Media> {
     val items = ArrayList<Media>()
+    val labels = HashMap<String, String>()
+    fun shared(value: String) = labels.getOrPut(value) { value }
+    val context = currentCoroutineContext()
     val partial = Build.VERSION.SDK_INT >= 34 && granted(READ_MEDIA_VISUAL_USER_SELECTED)
     for (video in listOf(false, true)) {
         if (Build.VERSION.SDK_INT >= 33 && !partial &&
@@ -34,6 +36,7 @@ suspend fun MainActivity.readMedia(): List<Media> {
         val cursor = contentResolver.query(collection, projection.toTypedArray(), selection, null, null)
             ?: error("Media provider unavailable")
         cursor.use {
+            val prefix = "$collection/"
             val id = it.getColumnIndexOrThrow(Columns._ID)
             val display = it.getColumnIndex(Columns.DISPLAY_NAME)
             val mime = it.getColumnIndex(Columns.MIME_TYPE)
@@ -51,21 +54,24 @@ suspend fun MainActivity.readMedia(): List<Media> {
             fun text(column: Int) = if (column >= 0) it.getString(column).orEmpty() else ""
 
             while (it.moveToNext()) {
-                currentCoroutineContext().ensureActive()
-                val uri = ContentUris.withAppendedId(collection, it.getLong(id)).toString()
+                context.ensureActive()
+                val uri = prefix + it.getLong(id)
                 val changed = number(modified) * 1000
-                val (timestamp, source) = when {
-                    number(taken) > 0 -> number(taken) to Timestamp.Captured
-                    changed > 0 -> changed to Timestamp.Modified
-                    number(added) > 0 -> number(added) * 1000 to Timestamp.Added
-                    else -> 0L to Timestamp.Unknown
+                val captured = number(taken)
+                val addedTime = if (changed <= 0 && captured <= 0) number(added) * 1000 else 0L
+                val source = when {
+                    captured > 0 -> Timestamp.Captured
+                    changed > 0 -> Timestamp.Modified
+                    addedTime > 0 -> Timestamp.Added
+                    else -> Timestamp.Unknown
                 }
-                val label = text(album).ifBlank { "Unsorted" }
+                val timestamp = if (captured > 0) captured else maxOf(changed, addedTime, 0L)
+                val label = shared(text(album).ifBlank { "Unsorted" })
                 items += Media(
                     uri, text(display).ifBlank { "Media ${it.getLong(id)}" }, label,
-                    text(path).ifBlank { text(bucket).ifBlank { label } }, video, timestamp,
+                    shared(text(path).ifBlank { text(bucket).ifBlank { label } }), video, timestamp,
                     source, changed, number(size), number(width).toInt(), number(height).toInt(),
-                    number(duration), text(mime),
+                    number(duration), shared(text(mime)),
                 )
             }
         }

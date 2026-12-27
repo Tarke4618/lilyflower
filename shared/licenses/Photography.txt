@@ -17,6 +17,6 @@ https://unsplash.com/license
 883   Joshua Earle                      https://unsplash.com/photos/ZMcLVBi9xx4
 108   Florian Klauer                    https://unsplash.com/photos/t1mqA3V3-7g
 
-Flower video (audio removed), CC0, MDN interactive examples:
+Flower video (audio removed, re-encoded to H.264), CC0, MDN interactive examples:
 https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4
 https://creativecommons.org/publicdomain/zero/1.0/

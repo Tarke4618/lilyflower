@@ -1,6 +1,6 @@
 [package]
 name = "lilyflower-core"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 publish = false
 license = "MIT"
@@ -10,11 +10,12 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 jni = "0.21.1"
-regex = "1"
 rusqlite = { version = "0.38", features = ["bundled"] }
+unicode-general-category = "1.1"
 unicode-normalization = "0.1"
 
 [profile.release]
 strip = "symbols"
 lto = "thin"
 codegen-units = 1
+panic = "abort"
