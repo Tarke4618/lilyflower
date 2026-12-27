@@ -13,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -137,7 +136,7 @@ class LinuxPlatform(
     )
 
     override fun decode(item: Media, edge: Int, full: Boolean): ImageBitmap? =
-        reader.decode(item, edge)?.toComposeImageBitmap()
+        reader.decode(item, edge)
 
     override fun details(item: Media) = reader.details(item)
 

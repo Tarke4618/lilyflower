@@ -1,5 +1,7 @@
 package lilyflower
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.drew.imaging.ImageMetadataReader
 import com.drew.metadata.exif.ExifIFD0Directory
 import com.drew.metadata.exif.ExifSubIFDDirectory
@@ -112,8 +114,15 @@ internal class FileMedia {
         }
     }
 
-    fun decode(media: Media, edge: Int): BufferedImage? {
+    fun decode(media: Media, edge: Int): ImageBitmap? {
         val file = File(URI(media.uri))
+        if (!media.video && (file.extension.equals("jpg", true) || file.extension.equals("jpeg", true))) {
+            JpegPreview.decode(file, edge)?.let { return it }
+        }
+        return fallback(file, media, edge)?.toComposeImageBitmap()
+    }
+
+    private fun fallback(file: File, media: Media, edge: Int): BufferedImage? {
         if (!media.video) {
             val source = withReader(file) { reader ->
                 val factor = (maxOf(reader.getWidth(0), reader.getHeight(0)) / edge).coerceAtLeast(1)
