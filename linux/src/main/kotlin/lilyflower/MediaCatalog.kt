@@ -31,7 +31,7 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
     private val cache = File(data, "metadata-v1.bin")
     private data class Stamp(val nanos: Long, val size: Long, val key: Int)
     private class Entry(val file: File, val video: Boolean, val stamp: Stamp, var info: FileInfo?) {
-        fun media(): Media {
+        fun media(labels: MediaLabels): Media {
             val details = checkNotNull(info)
             val modified = TimeUnit.NANOSECONDS.toMillis(stamp.nanos)
             val source = when {
@@ -40,10 +40,10 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
                 else -> Timestamp.Unknown
             }
             return Media(
-                file.toURI().toASCIIString(), file.name, file.parentFile.name.ifBlank { "/" },
-                file.parent, video, if (details.captured > 0) details.captured else modified,
+                file.toURI().toASCIIString(), file.name, labels.share(file.parentFile.name.ifBlank { "/" }),
+                labels.share(file.parent), video, if (details.captured > 0) details.captured else modified,
                 source, modified, stamp.size, details.width, details.height,
-                details.duration, details.mime, details.orientation,
+                details.duration, labels.share(details.mime), details.orientation,
             )
         }
     }
@@ -100,7 +100,8 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
         if (previous == null || previous.isNotEmpty() || pending.isNotEmpty()) {
             write(root, zone, files)
         }
-        files.map { it.media() }
+        val labels = MediaLabels()
+        files.map { it.media(labels) }
     }
 
     private fun read(root: Path, zone: String): MutableMap<String, Pair<Stamp, FileInfo>>? = try {

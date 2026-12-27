@@ -10,8 +10,7 @@ import kotlinx.coroutines.ensureActive
 /** Query each collection independently: Android can grant photos but not videos. */
 suspend fun MainActivity.readMedia(): List<Media> {
     val items = ArrayList<Media>()
-    val labels = HashMap<String, String>()
-    fun shared(value: String) = labels.getOrPut(value) { value }
+    val labels = MediaLabels()
     val context = currentCoroutineContext()
     val partial = Build.VERSION.SDK_INT >= 34 && granted(READ_MEDIA_VISUAL_USER_SELECTED)
     for (video in listOf(false, true)) {
@@ -66,12 +65,12 @@ suspend fun MainActivity.readMedia(): List<Media> {
                     else -> Timestamp.Unknown
                 }
                 val timestamp = if (captured > 0) captured else maxOf(changed, addedTime, 0L)
-                val label = shared(text(album).ifBlank { "Unsorted" })
+                val label = labels.share(text(album).ifBlank { "Unsorted" })
                 items += Media(
                     uri, text(display).ifBlank { "Media ${it.getLong(id)}" }, label,
-                    shared(text(path).ifBlank { text(bucket).ifBlank { label } }), video, timestamp,
+                    labels.share(text(path).ifBlank { text(bucket).ifBlank { label } }), video, timestamp,
                     source, changed, number(size), number(width).toInt(), number(height).toInt(),
-                    number(duration), shared(text(mime)),
+                    number(duration), labels.share(text(mime)),
                 )
             }
         }

@@ -82,6 +82,12 @@ class GalleryTest {
             gallery.load()
             gallery.load()
             assertEquals(5, scans)
+            // Selected media can change without a volume generation change.
+            stamp = 3
+            val partial = Gallery(platform, Access.Limited, Preferences(platform))
+            partial.load()
+            partial.load()
+            assertEquals(7, scans)
         } finally {
             tmp.deleteRecursively()
         }
@@ -127,6 +133,12 @@ class GalleryTest {
             assertEquals(Timestamp.Modified, photo.source)
             assertEquals(jpeg.lastModified(), photo.time)
             assertTrue(platform.decode(photo, 320, full = false)!!.width <= 320)
+            jpeg.copyTo(File(album, "second.JPG"))
+            val siblings = platform.scan()
+            assertEquals(2, siblings.size)
+            assertSame(siblings.first().folder, siblings.last().folder)
+            assertSame(siblings.first().album, siblings.last().album)
+            assertSame(siblings.first().mime, siblings.last().mime)
             val prefs = Preferences(platform)
             prefs.theme(Appearance.Dark)
             prefs.layout(Order.Oldest, 5)

@@ -223,7 +223,7 @@ private fun Swatches(value: Swatch?, select: (Swatch?) -> Unit) {
 @Composable
 fun FiltersPanel(app: Gallery) {
     var draft by remember { mutableStateOf(app.state.filters) }
-    val years = remember(app.items) { app.items.orEmpty().mapNotNull { it.day?.year }.distinct().sortedDescending() }
+    val years = remember(app.items) { app.items.orEmpty().mapNotNullTo(HashSet()) { it.day?.year }.sortedDescending() }
     PanelTitle("Search filters", app)
     Wrap {
         Kind.entries.forEach {

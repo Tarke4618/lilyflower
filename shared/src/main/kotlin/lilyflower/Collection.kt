@@ -12,8 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -49,25 +47,29 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
         screen.album != null -> albumGrid
         else -> sections.getValue(screen.section)
     }
-    val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    val shortcuts = app.platform.desktop && !screen.searching && app.viewer == null &&
-        app.panel == null && app.selected.isEmpty()
-    LaunchedEffect(shortcuts) { if (shortcuts) focus.requestFocus() }
-    val keyboard = if (!shortcuts) Modifier else Modifier.onPreviewKeyEvent { key ->
-        when {
-            key.type != KeyEventType.KeyDown -> false
-            key.isCtrlPressed && key.key == Key.F -> { app.visit(screen.copy(searching = true)); true }
-            key.isCtrlPressed && key.key == Key.R -> { app.refreshLibrary(); true }
-            key.key == Key.MoveHome -> { scope.launch { grid.scrollToItem(0) }; true }
-            else -> false
+    val folders = screen.section == Section.Albums && screen.album == null && !screen.searching
+    if (app.platform.desktop && !screen.searching && app.viewer == null && app.panel == null) {
+        app.platform.Shortcuts { key ->
+            when {
+                key.type != KeyEventType.KeyDown -> false
+                key.isCtrlPressed && key.key == Key.A && !folders && listing.items.isNotEmpty() -> {
+                    app.selectAll(listing.items)
+                    true
+                }
+                key.key == Key.MoveHome -> { scope.launch { grid.scrollToItem(0) }; true }
+                app.selected.isNotEmpty() -> false
+                key.isCtrlPressed && key.key == Key.F -> { app.visit(screen.copy(searching = true)); true }
+                key.isCtrlPressed && key.key == Key.R -> { app.refreshLibrary(); true }
+                else -> false
+            }
         }
-    }.focusRequester(focus).focusable()
+    }
     LaunchedEffect(screen.query, screen.filters, screen.album, app.prefs.order) {
         if (screen.searching) searchGrid.scrollToItem(0)
         if (screen.album != null) albumGrid.scrollToItem(0)
     }
-    BoxWithConstraints(Modifier.fillMaxSize().then(keyboard)) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
         val space = if (wide) 30.dp else 16.dp
         Row(Modifier.fillMaxSize()) {
@@ -79,7 +81,6 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
                     else -> Header(app, wide, space, exitSample)
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val folders = screen.section == Section.Albums && screen.album == null && !screen.searching
                     val videos = screen.section == Section.Videos && !screen.searching
                     val fewMatches = screen.searching && listing.items.size in 1..2
                     val expanded = videos || fewMatches
@@ -283,7 +284,7 @@ private fun SelectionBar(app: Gallery, space: Dp, items: List<Media>) {
         Text("${app.selected.size} selected", Modifier.weight(1f), style = type.titleMedium,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (items.size > app.selected.size) {
-            Action(Lucide.ListChecks, "Select all") { app.selected = items.mapTo(HashSet()) { it.uri } }
+            Action(Lucide.ListChecks, "Select all") { app.selectAll(items) }
         }
         val all = app.favorites.containsAll(app.selected)
         Action(if (all) Lucide.HeartOff else Lucide.Heart, if (all) "Unfavorite selected" else "Favorite selected",
@@ -472,7 +473,7 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
                     .background(if (active) ink.primary else Color.Black.copy(alpha = .22f), CircleShape)
                     .border(1.5.dp, Color.White, CircleShape), Alignment.Center,
             ) {
-                if (active) Icon(Lucide.Check, null, Modifier.size(15.dp), Color.White)
+                if (active) Icon(Lucide.Check, null, Modifier.size(15.dp), ink.onPrimary)
             } else if (hovered) {
                 IconButton(
                     onClick = { app.toggleFavorites(setOf(file.uri)) },

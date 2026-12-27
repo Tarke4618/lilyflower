@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +79,8 @@ class LinuxPlatform(
         private set
     var owner: Window? = null
     var goBack: (() -> Unit)? = null
+    var shortcut: ((KeyEvent) -> Boolean)? = null
+        private set
     override val desktop = true
     override val version: String = javaClass.`package`.implementationVersion ?: "development"
     override val faces by lazy {
@@ -153,6 +156,17 @@ class LinuxPlatform(
         DisposableEffect(enabled) {
             goBack = if (enabled) ({ latest() }) else null
             onDispose { goBack = null }
+        }
+    }
+
+    // The focused control can disappear when the window switches from the
+    // sidebar to bottom tabs, or when the back-to-top button goes away.
+    @Composable
+    override fun Shortcuts(handler: (KeyEvent) -> Boolean) {
+        val latest by rememberUpdatedState(handler)
+        DisposableEffect(this) {
+            shortcut = { latest(it) }
+            onDispose { shortcut = null }
         }
     }
 

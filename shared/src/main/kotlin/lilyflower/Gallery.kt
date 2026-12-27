@@ -84,6 +84,10 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         selected = if (uri in selected) selected - uri else selected + uri
     }
 
+    fun selectAll(files: List<Media>) {
+        selected = files.mapTo(HashSet(files.size)) { it.uri }
+    }
+
     fun visit(browser: Browser) {
         selected = emptySet()
         state = browser
@@ -137,7 +141,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         try {
             val previous = items
             val previousStamp = stamp
-            val current = if (sample) null else withContext(Dispatchers.IO) { platform.libraryStamp() }
+            val current = if (access == Access.Full) withContext(Dispatchers.IO) { platform.libraryStamp() } else null
             if (previous != null && current != null && current == previousStamp) return
             loading = true
             val update = withContext(Dispatchers.IO) {

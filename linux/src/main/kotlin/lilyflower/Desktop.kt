@@ -25,7 +25,7 @@ private fun showGallery(platform: LinuxPlatform, sample: Boolean) = application 
             if (it.type == KeyEventType.KeyUp && it.key == Key.Escape && platform.goBack != null) {
                 platform.goBack?.invoke()
                 true
-            } else false
+            } else platform.shortcut?.invoke(it) ?: false
         },
     ) {
         LaunchedEffect(Unit) {

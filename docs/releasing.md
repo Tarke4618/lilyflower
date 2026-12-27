@@ -4,7 +4,7 @@ The Android version name and archive version come from `lilyflowerVersion` in `g
 
 1. Add `docs/releases/<version>.md` with the download names and any migration notes.
 2. Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` in `core-engine`. From the project root, unset `LILY_ABIS` and run `./gradlew -PabiPackages :linux:test :linux:distTar :android:lintRelease :android:assembleRelease`.
-3. Push the changes to `main` or a `release/*` branch. The [workflow](../.github/workflows/android-release.yml) builds the Linux archive and checks the ABI lists of the standalone ARM64 and universal APKs. The Android 15 emulator tests a disposable signed copy of the universal APK on x86-64. Inspect `android-screens` for screenshots and failure logs. The `packages` artifact contains **unsigned** APKs for the signing job.
+3. Push the changes to `main` or a `release/*` branch. The [workflow](../.github/workflows/android-release.yml) tests the extracted Linux archive and checks the ABI lists of the standalone ARM64 and universal APKs. An Android 15 AOSP emulator without Google Play services tests a disposable signed copy of the universal APK on x86-64. Inspect `android-screens` for screenshots and failure logs. The `packages` artifact contains **unsigned** APKs for the signing job.
 4. After the checks pass on the intended commit, push an annotated tag exactly matching `v<version>`. The tag build runs all checks again. The isolated publish job signs both APKs with the same certificate, verifies them, generates `SHA256SUMS` and creates the GitHub release. Manual dispatch and branch pushes cannot publish. Never move a published tag.
 
 ## Signing

@@ -4,6 +4,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.text.font.FontFamily
 import java.io.File
 import java.time.Instant
@@ -22,6 +23,13 @@ import kotlinx.coroutines.withContext
 enum class Access { None, Limited, Full, Sample }
 enum class Timestamp(val label: String) {
     Captured("Captured"), Modified("Modified"), Added("Added"), Sample("Sample date"), Unknown("Date")
+}
+
+/** Folder paths, album names and MIME types often repeat thousands of times.
+ * Keep one copy per scan without interning private paths for the whole process. */
+internal class MediaLabels {
+    private val labels = HashMap<String, String>()
+    fun share(value: String) = labels.getOrPut(value) { value }
 }
 
 data class Media(
@@ -105,6 +113,9 @@ interface Platform {
 
     @Composable
     fun Back(enabled: Boolean, action: () -> Unit)
+
+    @Composable
+    fun Shortcuts(handler: (KeyEvent) -> Boolean) = Unit
 
     @Composable
     fun SystemBars(dark: Boolean) = Unit

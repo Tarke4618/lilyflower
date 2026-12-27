@@ -4,6 +4,8 @@ An offline photo and video gallery for **Android** and **Linux**. Search by desc
 
 [Download the Android APK](https://github.com/Tarke4618/lilyflower/releases/download/v1.0/lilyflower-1.0.apk) · [Download for Linux x86-64](https://github.com/Tarke4618/lilyflower/releases/download/v1.0/lilyflower-1.0-linux-x86_64.tar.gz) · [Release notes and checksums](https://github.com/Tarke4618/lilyflower/releases/tag/v1.0)
 
+The downloads above are the published **1.0** release. This branch contains the **1.0.1** candidate, including [faster offline search and folder refresh](docs/performance.md), an ARM64 APK option and the updated gallery shown below.
+
 <p align="center">
   <img width="30%" alt="Lilyflower welcome screen on Android" src="docs/screenshots/welcome.webp">
   <img width="30%" alt="Search by description, color, and media type on Android" src="docs/screenshots/search.webp">
@@ -20,11 +22,13 @@ Both downloads include TinyCLIP. No model download, account or API key is needed
 
 ## Using the gallery
 
-- **Photos and Videos** have separate timelines. Open **View options** to change tile size or sort by date, size or name. **Albums** groups items by folder.
-- **Search** spans all accessible photos and videos. Try `waves on a beach`, `June 2026`, `IMG_1234`, or `videos yesterday`. Combine descriptions with a color, year, favorites or video length. English descriptions work best.
-- **Viewer** supports swiping, double-tap zoom and pinch-to-zoom. Use the arrow keys and Escape on Linux. Select **Details** for the timestamp, file size, dimensions and available camera or video data. When capture time is unavailable, Lilyflower labels the fallback time or shows that it is unknown.
-- **Favorites** are local bookmarks. Long-press a tile to select multiple items. Share a selection through Android’s share sheet. Android plays videos in the app; Linux opens the desktop video player.
+- **Photos and Videos** have separate timelines. Videos show a wide preview, running time and file name. Open **View options** to change tile size or sort by date, size or name. **Albums** shows up to three recent items from each folder.
+- **Search** spans all accessible photos and videos. Try `waves on a beach`, `June 2026`, `IMG_1234`, or `videos yesterday`. Tap a suggestion in the sample gallery, or combine a description with a color, year, favorites or video length. English descriptions work best.
+- **Viewer** supports swiping, double-tap zoom, pinch-to-zoom and **Zoom** / **Reset** buttons. Select **Details** for the timestamp, file size, dimensions and available camera or video data. When capture time is unavailable, Lilyflower labels the fallback time or shows that it is unknown.
+- **Favorites** are local bookmarks. Long-press a tile to select items, a whole day or all results. Share a selection through Android’s share sheet. Android plays videos in the app; Linux opens the desktop video player.
 - **Settings** shows indexing progress and lets you choose white, charcoal or your system theme. Sample items have labeled example dates and stay separate from your files.
+
+On Linux, use **Ctrl+F** to search, **Ctrl+R** to refresh, **Ctrl+A** to select a timeline and **Home** to return to its beginning. In the viewer, press **←** or **→** to change items, **Z** to zoom or reset and **Esc** to go back.
 
 ![Lilyflower on Linux: a photo timeline in the charcoal theme](docs/screenshots/linux.webp)
 
@@ -32,7 +36,9 @@ Both downloads include TinyCLIP. No model download, account or API key is needed
 
 The gallery can be used as soon as files are listed. Visual search gradually indexes the library while the app is open. It compares the text with photos and a representative preview from each video. Results are approximate: it can miss a scene elsewhere in a clip or a subject outside the preview crop. Names and dates remain searchable even if visual search is off.
 
-The Rust engine stores media identifiers, color information and 512-dimensional feature vectors in local SQLite. Changed and inaccessible items are removed from the index on the next successful scan. Turn **Visual search** off to clear the index for the current library. Originals are read-only. Favorites and settings are kept separately. Android stores this data in app-private storage and requests no Internet permission. Linux uses `$XDG_DATA_HOME/lilyflower` or `~/.local/share/lilyflower` by default. Sharing or opening a file in another program gives that program access to the selected file.
+The Rust engine stores media identifiers, color information and compact 512-dimensional feature vectors in local SQLite. Changed and inaccessible items are removed from the index on the next successful scan. Turn **Visual search** off to clear the index for the current library. Originals are read-only. Favorites and settings are kept separately.
+
+Android stores this data in app-private storage and requests no Internet permission. Linux uses `$XDG_DATA_HOME/lilyflower` or `~/.local/share/lilyflower` by default, including a cache of paths and metadata for the last folder scanned. Each refresh checks the filesystem for changes. Sharing or opening a file in another program gives that program access to the selected file.
 
 ## Build and test
 
@@ -55,7 +61,7 @@ rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-and
 ./gradlew :android:assembleDebug
 ```
 
-The debug APK is in `android/build/outputs/apk/debug/`. Set `LILY_ABIS=x86_64` for a single-ABI emulator build. Release builds are unsigned until the dedicated signing step. See [release engineering](docs/releasing.md).
+The debug APK is in `android/build/outputs/apk/debug/`. Set `LILY_ABIS=x86_64` for a single-ABI emulator build. For release packages, unset `LILY_ABIS` and run `./gradlew -PabiPackages :android:assembleRelease`. GitHub Actions checks the universal and standalone ARM64 builds. The dedicated signing step runs on release tags. See [release engineering](docs/releasing.md).
 
 | Directory | Responsibility |
 | --- | --- |
@@ -63,7 +69,7 @@ The debug APK is in `android/build/outputs/apk/debug/`. Set `LILY_ABIS=x86_64` f
 | `core-engine/` | Rust CLIP tokenizer, palette extraction, incremental SQLite index and similarity scoring |
 | `android/` | MediaStore, permissions, EXIF, Media3 playback and sharing |
 | `linux/` | Folder scanning, image decoding, FFmpeg, desktop integration and JVM tests |
-| `tools/` | Model preparation, Rust cross-compilation and Android device smoke tests |
+| `tools/` | Model preparation, Rust cross-compilation, package checks, benchmarks and Android device tests |
 
 ## Credits
 
