@@ -105,6 +105,9 @@ internal fun MoreActions(app: Gallery) {
     val desktop = app.platform.desktop
     PanelTitle("More actions", app)
     Summary(app)
+    if (single != null && !single.video) {
+        Setting(Lucide.Crop, "Edit photo", "Crop, rotate or flip a copy") { app.panel = Panel.Edit }
+    }
     Setting(Lucide.Copy, if (app.sample) "Save a copy" else "Copy to album") { app.panel = Panel.Copy }
     if (!app.sample) {
         Setting(Lucide.FolderInput, "Move to album") { app.panel = Panel.Move }
@@ -178,7 +181,7 @@ internal fun SelectionDetails(app: Gallery) {
 }
 
 @Composable
-private fun ConfirmRow(app: Gallery, text: String, enabled: Boolean = true, accept: () -> Unit) {
+internal fun ConfirmRow(app: Gallery, text: String, enabled: Boolean = true, accept: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedButton({ app.panel = null }, Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Cancel") }
         Button(accept, Modifier.weight(1.2f).heightIn(min = 48.dp), enabled = enabled) { Text(text) }

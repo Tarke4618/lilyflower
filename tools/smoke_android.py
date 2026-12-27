@@ -112,7 +112,8 @@ def launch():
 def install_fixtures():
     # Give the files neutral names: a description match must come from their pixels.
     root = "/sdcard/DCIM/LilyTest"
-    shell(f"test ! -e {root} && test ! -e /sdcard/DCIM/Prints")
+    for folder in (root, "/sdcard/DCIM/Prints", "/sdcard/DCIM/Lilyflower"):
+        shell(f"test ! -e {folder}")
     shell("mkdir", "-p", root)
     for source, dest in [
         ("photo_1025.jpg", "IMG_0001.jpg"),
@@ -152,6 +153,7 @@ def check_actions(sdk, receiver):
         tap("IMG_0003.jpg")
     tap("Copy to album")
     find("New album")
+    find("LilyTest")
     capture("copy")
     tap("New album")
     find("Create a folder in DCIM.")
@@ -170,6 +172,7 @@ def check_actions(sdk, receiver):
     tap("Rename")
     find("Save")
     shell("input", "text", "Summit")
+    find("Save")
     capture("rename")
     tap("Save")
     find("Summit.jpg", consent=True)
@@ -200,7 +203,7 @@ def check_actions(sdk, receiver):
     if sdk >= 30:
         undo = find("Undo", consent=True)
     else:
-        find("Search gallery")
+        find("Search gallery", consent=sdk == 29)
     for name in ("Summit.jpg", "IMG_0002.jpg", "IMG_0003.jpg"):
         shell(f"test ! -e /sdcard/DCIM/Prints/{name}")
     if sdk >= 30:
@@ -214,6 +217,26 @@ def check_actions(sdk, receiver):
     tap("Settings")
     find(f"{7 if sdk >= 30 else 4} items indexed on this device", timeout=90)
     tap("Dismiss")
+
+    # Exercise the offline editor through the viewer. Inspect the newly
+    # encoded file and verify the unmodified source independently.
+    tap("Photos")
+    tap("IMG_0001.jpg")
+    tap("More actions")
+    tap("Edit photo")
+    tap("Rotate clockwise")
+    tap("Flip horizontally")
+    tap("1:1")
+    find("Save copy")
+    capture("editor")
+    tap("Save copy")
+    tap("Close viewer")
+    tap("IMG_0001-edited.jpg")
+    tap("Details")
+    find("853 × 853")
+    capture("edited")
+    verify_file("LilyTest/IMG_0001.jpg", "photo_1025.jpg")
+    shell("test -s /sdcard/DCIM/Lilyflower/IMG_0001-edited.jpg")
 
 
 def smoke(apk, receiver=None):

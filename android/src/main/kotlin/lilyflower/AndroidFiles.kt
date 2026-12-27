@@ -5,6 +5,7 @@ import android.app.RecoverableSecurityException
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -12,15 +13,17 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns as Columns
 import androidx.annotation.RequiresApi
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import java.io.File
+import java.io.OutputStream
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal class AndroidFiles(private val activity: MainActivity) : MediaActions {
+internal class AndroidFiles(private val activity: MainActivity, private val platform: AndroidPlatform) : MediaActions {
     private val resolver = activity.contentResolver
     override val trash = Build.VERSION.SDK_INT >= 30
     override val canRestore = trash
@@ -72,21 +75,23 @@ internal class AndroidFiles(private val activity: MainActivity) : MediaActions {
 
     override suspend fun perform(task: FileTask, progress: (Int) -> Unit): FileResult {
         val (action, files, target) = task
-        require(files.all { !it.sample } || action == FileAction.Copy)
-        if (action == FileAction.Move || action == FileAction.Copy) {
+        val creating = action == FileAction.Copy || action == FileAction.Edit
+        require(files.all { !it.sample } || creating)
+        if (action == FileAction.Move || creating) {
             require(acceptsAlbum(target, files.any { !it.video }, files.any { it.video }))
             if (action == FileAction.Move && files.any { it.folder.equals(target, ignoreCase = true) }) {
                 return FileResult(error = "Choose a different album. Some items are already here.")
             }
         }
         if (action == FileAction.Rename) require(target.suffix() == files.single().name.suffix())
-        if (Build.VERSION.SDK_INT >= 30 && action != FileAction.Copy) return scoped(task, progress)
+        if (Build.VERSION.SDK_INT >= 30 && !creating) return scoped(task, progress)
         if (Build.VERSION.SDK_INT <= 28 && !activity.granted(WRITE_EXTERNAL_STORAGE) && !activity.approve()) {
             return FileResult(cancelled = true)
         }
         return task.each(progress) { item ->
             if (!item.sample) checkCurrent(item)
-            if (action == FileAction.Copy) copy(item, target, item.name).toString()
+            if (task.edit != null) copy(item, target, item.editName, edit = task.edit).toString()
+            else if (action == FileAction.Copy) copy(item, target, item.name).toString()
             else if (Build.VERSION.SDK_INT < 29) legacy(task, item)
             else updateWithConsent(task, item)
         }
@@ -219,7 +224,22 @@ internal class AndroidFiles(private val activity: MainActivity) : MediaActions {
         return saved.toString()
     }
 
-    private fun copy(item: Media, folder: String, name: String, rename: Boolean = false): Uri {
+    private fun saveEdit(item: Media, edit: PhotoEdit, stream: OutputStream) {
+        val source = checkNotNull(platform.decode(item, editEdge, full = true))
+        val result = try {
+            edit.render(source).asAndroidBitmap()
+        } finally {
+            source.asAndroidBitmap().recycle()
+        }
+        try {
+            val format = if (item.editJpeg) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
+            check(result.compress(format, 95, stream))
+        } finally {
+            result.recycle()
+        }
+    }
+
+    private fun copy(item: Media, folder: String, name: String, rename: Boolean = false, edit: PhotoEdit? = null): Uri {
         require(validName(name))
         val collection = if (Build.VERSION.SDK_INT >= 29) {
             if (item.video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -231,7 +251,8 @@ internal class AndroidFiles(private val activity: MainActivity) : MediaActions {
         try {
             val values = ContentValues().apply {
                 put(Columns.DISPLAY_NAME, legacy?.name ?: name)
-                if (item.mime.isNotBlank()) put(Columns.MIME_TYPE, item.mime)
+                val mime = if (edit == null) item.mime else if (item.editJpeg) "image/jpeg" else "image/png"
+                if (mime.isNotBlank()) put(Columns.MIME_TYPE, mime)
                 if (item.source == Timestamp.Captured) put(MediaStore.Images.Media.DATE_TAKEN, item.time)
                 if (Build.VERSION.SDK_INT >= 29) {
                     put(Columns.RELATIVE_PATH, folder)
@@ -243,16 +264,22 @@ internal class AndroidFiles(private val activity: MainActivity) : MediaActions {
             }
             val output = checkNotNull(resolver.insert(collection, values))
             created = output
-            val bytes = checkNotNull(resolver.openInputStream(item.uri.toUri())).use { input ->
-                checkNotNull(resolver.openOutputStream(output)).use { input.copyTo(it, 64 * 1024) }
+            checkNotNull(resolver.openOutputStream(output)).use { stream ->
+                if (edit != null) {
+                    saveEdit(item, edit, stream)
+                } else {
+                    val bytes = checkNotNull(resolver.openInputStream(item.uri.toUri())).use { input ->
+                        input.copyTo(stream, 64 * 1024)
+                    }
+                    check(bytes > 0 && (item.bytes == 0L || bytes == item.bytes))
+                }
             }
-            check(bytes > 0 && (item.bytes == 0L || bytes == item.bytes))
             if (Build.VERSION.SDK_INT >= 29) {
                 val publish = ContentValues().apply { put(Columns.IS_PENDING, 0) }
                 check(resolver.update(output, publish, null, null) == 1)
             } else {
                 val path = checkNotNull(legacy)
-                if (!item.sample && item.changed > 0) path.setLastModified(item.changed)
+                if (edit == null && !item.sample && item.changed > 0) path.setLastModified(item.changed)
                 MediaScannerConnection.scanFile(activity, arrayOf(path.absolutePath), null, null)
             }
             return output

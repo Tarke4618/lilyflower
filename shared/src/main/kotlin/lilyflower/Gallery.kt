@@ -14,7 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
-enum class Panel { Settings, Layout, Details, Filters, Actions, Share, Delete, Rename, Copy, Move }
+enum class Panel { Settings, Layout, Details, Filters, Actions, Share, Delete, Rename, Copy, Move, Edit }
 class Viewer(val items: List<Media>, val start: Int, val slideshow: Boolean = false)
 
 class Preferences(private val platform: Platform) {
@@ -203,7 +203,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         try {
             // Samples are installed assets. Removing one only changes the
             // demo's visibility preference, never the packaged file.
-            val result = if (sample && action != FileAction.Copy) {
+            val result = if (sample && (action == FileAction.Delete || action == FileAction.Restore)) {
                 val names = files.map { it.name }.toSet()
                 when (action) {
                     FileAction.Delete -> hideSamples(hiddenSamples + names)
@@ -251,6 +251,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 changed.isEmpty() -> "Couldn’t ${action.verb.lowercase()} $count. Check access, names and free space."
                 changed.size != files.size -> "${changed.size} of ${files.size} completed. Remaining items were kept."
                 action == FileAction.Copy -> "Copied $count"
+                action == FileAction.Edit -> "Saved edited copy in ${request.target.trimEnd('/').substringAfterLast('/')}"
                 action == FileAction.Move -> "Moved $count"
                 action == FileAction.Rename -> "Renamed to ${request.target}"
                 action == FileAction.Restore -> "Restored $count"

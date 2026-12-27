@@ -1,5 +1,6 @@
 package lilyflower
 
+import androidx.compose.ui.graphics.asSkiaBitmap
 import java.awt.Desktop
 import java.awt.Toolkit
 import java.awt.Window
@@ -17,6 +18,8 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.TimeUnit
 import javax.swing.JFileChooser
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
 
 private class FileList(private val files: List<File>) : Transferable {
     override fun getTransferDataFlavors() = arrayOf(DataFlavor.javaFileListFlavor)
@@ -25,7 +28,9 @@ private class FileList(private val files: List<File>) : Transferable {
         if (isDataFlavorSupported(flavor)) files else throw UnsupportedFlavorException(flavor)
 }
 
-internal class LinuxFiles(private val folder: () -> File?, private val owner: () -> Window?) : MediaActions {
+internal class LinuxFiles(
+    private val folder: () -> File?, private val owner: () -> Window?, private val reader: FileMedia,
+) : MediaActions {
     override val trash = true
 
     fun open(file: File) = runCatching {
@@ -71,9 +76,9 @@ internal class LinuxFiles(private val folder: () -> File?, private val owner: ()
     override suspend fun perform(task: FileTask, progress: (Int) -> Unit): FileResult {
         val (action, files, target) = task
         val sample = files.first().sample
-        require(!sample || action == FileAction.Copy)
+        require(!sample || action == FileAction.Copy || action == FileAction.Edit)
         val root = if (sample) null else checkNotNull(folder()).toPath().toRealPath()
-        val destination = if (action == FileAction.Move || action == FileAction.Copy) {
+        val destination = if (action == FileAction.Move || action == FileAction.Copy || action == FileAction.Edit) {
             val dir = Path.of(target).normalize()
             require(dir.isAbsolute)
             // Only a new album directly inside the active library can be created.
@@ -109,15 +114,20 @@ internal class LinuxFiles(private val folder: () -> File?, private val owner: ()
                     check(source.parent != destination)
                     place(source, destination!!, item.name)
                 }
-                FileAction.Copy -> {
+                FileAction.Copy, FileAction.Edit -> {
                     // Never expose a partial media file to the scanner, even on
                     // a full drive. Only our private staging file is replaced.
                     val temp = Files.createTempFile(destination!!, ".lilyflower-", ".part")
                     try {
-                        Files.copy(source, temp, StandardCopyOption.REPLACE_EXISTING)
-                        check(Files.size(temp) == item.bytes)
-                        Files.setLastModifiedTime(temp, attrs.lastModifiedTime())
-                        place(temp, destination, item.name)
+                        if (task.edit != null) {
+                            saveEdit(item, task.edit, temp)
+                            place(temp, destination, item.editName)
+                        } else {
+                            Files.copy(source, temp, StandardCopyOption.REPLACE_EXISTING)
+                            check(Files.size(temp) == item.bytes)
+                            Files.setLastModifiedTime(temp, attrs.lastModifiedTime())
+                            place(temp, destination, item.name)
+                        }
                     } finally {
                         Files.deleteIfExists(temp)
                     }
@@ -125,6 +135,28 @@ internal class LinuxFiles(private val folder: () -> File?, private val owner: ()
                 FileAction.Restore -> error("Use the desktop trash to restore files")
             }
             output?.toFile()?.toURI()?.toASCIIString()
+        }
+    }
+
+    private fun saveEdit(item: Media, edit: PhotoEdit, temp: Path) {
+        val source = checkNotNull(reader.decode(item, editEdge))
+        // Neither bitmap is shared with the viewer or thumbnail cache.
+        val edited = source.asSkiaBitmap().use { edit.render(source) }
+        edited.asSkiaBitmap().use { bitmap ->
+            val format = if (item.editJpeg) EncodedImageFormat.JPEG else EncodedImageFormat.PNG
+            Image.makeFromBitmap(bitmap.setImmutable()).use { output ->
+                checkNotNull(output.encodeToData(format, 95)).use { data ->
+                    check(data.size > 0)
+                    Files.newOutputStream(temp).use { stream ->
+                        var offset = 0
+                        while (offset < data.size) {
+                            val size = minOf(data.size - offset, 64 * 1024)
+                            stream.write(data.getBytes(offset, size))
+                            offset += size
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -105,6 +105,8 @@ jobs:
         include:
           - api: 35
             screens: android-screens
+          - api: 29
+            screens: android-screens-api29
           - api: 24
             screens: android-screens-api24
     steps:
@@ -127,7 +129,7 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api }}
-          # Exercise both image decoders and offline search without Play services.
+          # Exercise legacy, Android 10 and batched MediaStore permissions.
           target: default
           arch: x86_64
           profile: pixel_5

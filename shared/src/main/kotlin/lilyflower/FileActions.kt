@@ -7,17 +7,21 @@ import kotlinx.coroutines.ensureActive
 enum class ExternalAction { Share, Open, Edit, SetAs, ShowFolder, CopyFiles, CopyPaths, Email }
 
 enum class FileAction(val verb: String) {
-    Copy("Copy"), Move("Move"), Rename("Rename"), Delete("Delete"), Restore("Restore"),
+    Copy("Copy"), Move("Move"), Rename("Rename"), Delete("Delete"), Restore("Restore"), Edit("Save copy"),
 }
 
 /** A snapshot of what the user approved. A refresh or new search must never
  * substitute a different set of files while a permission dialog is open. */
-data class FileTask(val action: FileAction, val files: List<Media>, val target: String = "") {
+data class FileTask(
+    val action: FileAction, val files: List<Media>, val target: String = "", val edit: PhotoEdit? = null,
+) {
     init {
         require(files.isNotEmpty())
         require(files.all { it.sample == files.first().sample })
         require(action != FileAction.Rename || (files.size == 1 && validName(target)))
-        require(action !in listOf(FileAction.Copy, FileAction.Move) || target.isNotBlank())
+        require(action !in listOf(FileAction.Copy, FileAction.Move, FileAction.Edit) || target.isNotBlank())
+        require((action == FileAction.Edit) == (edit != null))
+        if (edit != null) require(files.size == 1 && !files.first().video)
     }
 }
 

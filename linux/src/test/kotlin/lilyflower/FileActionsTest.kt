@@ -1,7 +1,10 @@
 package lilyflower
 
+import androidx.compose.ui.geometry.Offset
+import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
+import javax.imageio.ImageIO
 import kotlin.test.*
 import kotlinx.coroutines.runBlocking
 
@@ -79,6 +82,65 @@ class FileActionsTest {
         assertFalse(keep.exists())
         assertTrue(File(out, keep.name).exists())
         assertContains(app.notice?.text.orEmpty(), "1 of 2")
+    }
+
+    @Test fun photoEditorRotatesFlipsAndCropsIntoSeparateCopies() = library { platform, root ->
+        val original = File(root, "pic.png")
+        val input = BufferedImage(13, 7, BufferedImage.TYPE_INT_ARGB)
+        for (x in 0 until input.width) for (y in 0 until input.height) {
+            input.setRGB(x, y, if (x == 0 && y == 0) 0 else 0xff000000.toInt() or (x shl 16) or y)
+        }
+        ImageIO.write(input, "png", original)
+        val originalBytes = original.readBytes()
+        val pic = platform.scan().single()
+        val image = assertNotNull(platform.decode(pic, 224, true))
+        val source = listOf(pic)
+        val edit = PhotoEdit().rotate()
+        assertEquals(PhotoEdit(), edit.rotate().rotate().rotate())
+        assertEquals(PhotoEdit(), PhotoEdit().flip().flip())
+        assertEquals(edit, edit.flip().flip())
+        assertEquals(PhotoEdit(turns = 3, flipped = true), PhotoEdit().flip().rotate())
+        val request = FileTask(FileAction.Edit, source, root.path, edit)
+        val changed = platform.actions.perform(request) {}.changed
+        val rotated = File(root, "pic-edited.png")
+        assertEquals(rotated.toURI().toASCIIString(), changed[pic.uri])
+        val result = ImageIO.read(rotated)
+        assertEquals(7, result.width)
+        assertEquals(13, result.height)
+        for (x in 0 until 13) for (y in 0 until 7) {
+            assertEquals(input.getRGB(x, y), result.getRGB(6 - y, x))
+        }
+        val crop = PhotoEdit(flipped = true, crop = Crop.Square).pan(image, Offset(-100f, 4f))
+        assertEquals(1f, crop.x)
+        assertEquals(.5f, crop.y)
+        platform.actions.perform(request.copy(edit = crop)) {}
+        val cropped = ImageIO.read(File(root, "pic-edited (1).png"))
+        assertEquals(7, cropped.width)
+        assertEquals(7, cropped.height)
+        for (x in 0 until 7) for (y in 0 until 7) {
+            assertEquals(input.getRGB(6 - x, y), cropped.getRGB(x, y))
+        }
+        assertEquals(3, edit.copy(zoom = 4f).bounds(image).height)
+        assertContentEquals(originalBytes, original.readBytes())
+        assertEquals(3, platform.scan().size)
+        assertFailsWith<IllegalArgumentException> { request.copy(files = listOf(pic.copy(video = true))) }
+        assertFailsWith<IllegalArgumentException> { request.copy(files = listOf(pic, pic)) }
+        assertFailsWith<IllegalArgumentException> { request.copy(edit = null) }
+    }
+
+    @Test fun editedJpegKeepsOriginalAndFullQualityCopySeparate() = library { platform, root ->
+        val first = platform.sampleItem(124)
+        val task = FileTask(FileAction.Edit, listOf(first), root.path, PhotoEdit().rotate())
+        val original = platform.sampleFile(first.name)
+        val before = original.readBytes()
+        assertEquals(1, platform.actions.perform(task) {}.changed.size)
+        val saved = platform.scan().single()
+        assertEquals("photo_124-edited.jpg", saved.name)
+        assertEquals("853 × 1280", saved.dimensions)
+        assertNotNull(ImageIO.read(File(root, saved.name)))
+        assertContentEquals(before, original.readBytes())
+        assertEquals(1, platform.actions.perform(FileTask(FileAction.Copy, listOf(first), root.path)) {}.changed.size)
+        assertContentEquals(before, File(root, first.name).readBytes())
     }
 
     @Test fun unsafeNamesLinksAndUnapprovedPathsAreRejected() = library { platform, root ->

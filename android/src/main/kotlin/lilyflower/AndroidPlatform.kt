@@ -37,7 +37,7 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
     private val resolver = activity.contentResolver
     override val data: File = activity.noBackupFilesDir
     override val desktop = false
-    override val actions: MediaActions = AndroidFiles(activity)
+    override val actions: MediaActions = AndroidFiles(activity, this)
     override val version = BuildConfig.VERSION_NAME
     override val faces = Faces(
         FontFamily(

@@ -76,7 +76,7 @@ class LinuxPlatform(
     var revision by mutableIntStateOf(0)
         private set
     var owner: Window? = null
-    private val fileActions = LinuxFiles({ folder }, { owner })
+    private val fileActions = LinuxFiles({ folder }, { owner }, reader)
     override val actions: MediaActions get() = fileActions
     var goBack: (() -> Unit)? = null
     var shortcut: ((KeyEvent) -> Boolean)? = null

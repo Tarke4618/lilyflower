@@ -38,6 +38,7 @@ fun PanelHost(app: Gallery, exitSample: () -> Unit) {
                     Panel.Actions -> MoreActions(app)
                     Panel.Share -> SharePanel(app)
                     Panel.Rename -> RenamePanel(app)
+                    Panel.Edit -> EditPanel(app)
                     Panel.Copy, Panel.Move -> DestinationPanel(app, panel == Panel.Move)
                     Panel.Delete -> DeletePanel(app)
                 }
