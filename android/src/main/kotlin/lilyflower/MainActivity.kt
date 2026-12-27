@@ -1,6 +1,7 @@
 package lilyflower
 
 import android.Manifest.permission.*
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.database.ContentObserver
@@ -13,6 +14,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -20,6 +22,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var revision by mutableIntStateOf(0)
@@ -34,6 +39,31 @@ class MainActivity : ComponentActivity() {
     }
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         revision++
+    }
+    private var approval: CompletableDeferred<Boolean>? = null
+    private val legacyWrite = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        approval?.complete(it)
+    }
+    private val mediaConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        approval?.complete(it.resultCode == RESULT_OK)
+    }
+
+    /** Only file actions request write access. Browsing never needs it. */
+    internal suspend fun approve(request: PendingIntent? = null) = withContext(Dispatchers.Main.immediate) {
+        check(approval == null)
+        val result = CompletableDeferred<Boolean>()
+        approval = result
+        try {
+            if (request != null) {
+                mediaConsent.launch(IntentSenderRequest.Builder(request).build())
+            } else {
+                check(Build.VERSION.SDK_INT <= 28)
+                legacyWrite.launch(WRITE_EXTERNAL_STORAGE)
+            }
+            result.await()
+        } finally {
+            approval = null
+        }
     }
     private val prefs by lazy { getSharedPreferences("gallery", MODE_PRIVATE) }
 

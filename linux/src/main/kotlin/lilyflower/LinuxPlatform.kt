@@ -22,7 +22,6 @@ import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Play
-import java.awt.Desktop
 import java.awt.Window
 import java.io.File
 import java.net.URI
@@ -78,6 +77,8 @@ class LinuxPlatform(
     var revision by mutableIntStateOf(0)
         private set
     var owner: Window? = null
+    private val fileActions = LinuxFiles({ folder }, { owner })
+    override val actions: MediaActions get() = fileActions
     var goBack: (() -> Unit)? = null
     var shortcut: ((KeyEvent) -> Boolean)? = null
         private set
@@ -140,16 +141,6 @@ class LinuxPlatform(
 
     override fun details(item: Media) = reader.details(item)
 
-    private fun open(target: File) = runCatching {
-        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
-            Desktop.getDesktop().open(target)
-        } else {
-            ProcessBuilder("xdg-open", target.absolutePath).start()
-        }
-    }.isSuccess
-
-    override fun send(items: List<Media>) = open(File(URI(items.first().uri)).parentFile)
-
     @Composable
     override fun Back(enabled: Boolean, action: () -> Unit) {
         val latest by rememberUpdatedState(action)
@@ -185,7 +176,7 @@ class LinuxPlatform(
     override fun Video(item: Media, modifier: Modifier) {
         var failed by remember(item) { mutableStateOf(false) }
         Box(modifier, contentAlignment = Alignment.Center) {
-            Button(onClick = { failed = !open(File(URI(item.uri))) }) {
+            Button(onClick = { failed = !fileActions.open(File(URI(item.uri))) }) {
                 androidx.compose.material3.Icon(Lucide.Play, null)
                 Text(if (failed) "No video player available" else "Open in video player", Modifier.padding(start = 8.dp))
             }

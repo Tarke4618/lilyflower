@@ -22,7 +22,9 @@ private fun showGallery(platform: LinuxPlatform, sample: Boolean) = application 
         state = state,
         onCloseRequest = ::exitApplication,
         onPreviewKeyEvent = {
-            if (it.type == KeyEventType.KeyUp && it.key == Key.Escape && platform.goBack != null) {
+            // Compose dialogs close on key-down. Handling the matching key-up
+            // here would also close the viewer or clear the current selection.
+            if (it.type == KeyEventType.KeyDown && it.key == Key.Escape && platform.goBack != null) {
                 platform.goBack?.invoke()
                 true
             } else platform.shortcut?.invoke(it) ?: false

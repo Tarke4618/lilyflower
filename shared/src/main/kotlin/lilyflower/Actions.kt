@@ -1,0 +1,322 @@
+package lilyflower
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.composables.icons.lucide.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/** Keep frequent actions in the same order in the viewer and the selection bar. */
+@Composable
+internal fun ActionStrip(app: Gallery, files: List<Media>, viewer: Boolean) {
+    if (files.isEmpty()) return
+    val starred = if (viewer) files.first().uri in app.favorites else app.favorites.containsAll(app.selected)
+    val normal = if (viewer) Color.White else ink.onSurface
+    val accent = if (viewer) Color(0xFFFF8994) else ink.primary
+    val background = if (viewer) Color(0xFF1E1E21) else ink.surfaceContainer
+    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), Alignment.Center) {
+        Row(Modifier.widthIn(max = 510.dp).fillMaxWidth().background(background, RoundedCornerShape(22.dp))
+            .padding(horizontal = 3.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            @Composable
+            fun RowScope.Tool(
+                icon: ImageVector, label: String, tint: Color = normal, description: String = label,
+                action: () -> Unit,
+            ) {
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(17.dp))
+                    .clickable(role = Role.Button, onClick = action)
+                    .semantics { contentDescription = description }
+                    .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (starred && icon == Lucide.Heart) FilledHeart(22.dp, accent)
+                    else Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
+                    Text(label, style = type.labelSmall, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = if (label.length > 8) 11.sp else 12.sp)
+                }
+            }
+            Tool(Lucide.Share2, "Share") { app.share(files) }
+            Tool(Lucide.Heart, if (starred) "Unfavorite" else "Favorite", if (starred) accent else normal) {
+                app.toggleFavorites(if (viewer) setOf(files.first().uri) else app.selected)
+                app.selected = emptySet()
+            }
+            if (viewer) {
+                Tool(Lucide.Info, "Details") { app.show(Panel.Details, files) }
+            } else {
+                Tool(Lucide.Copy, "Copy", description = "Copy to album") { app.show(Panel.Copy, files) }
+            }
+            Tool(Lucide.Trash2, "Delete", accent) { app.show(Panel.Delete, files) }
+            Tool(Lucide.Ellipsis, "More", description = "More actions") { app.show(Panel.Actions, files) }
+        }
+    }
+}
+
+@Composable
+private fun Summary(app: Gallery) {
+    val files = app.targets
+    val first = files.firstOrNull() ?: return
+    val total = remember(files) { files.sumOf { it.bytes } }
+    Row(Modifier.fillMaxWidth().background(ink.surfaceContainer, RoundedCornerShape(16.dp)).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, first, 224) }
+        Column(Modifier.weight(1f)) {
+            Text(if (files.size == 1) first.name else files.countLabel(), style = type.titleSmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val location = when {
+                app.sample -> "Sample gallery"
+                files.size == 1 -> first.album
+                else -> "Selected"
+            }
+            Text("$location  ·  ${fileSize(total)}", style = type.bodySmall, color = ink.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+}
+
+@Composable
+internal fun MoreActions(app: Gallery) {
+    val files = app.targets
+    val single = files.singleOrNull()
+    val desktop = app.platform.desktop
+    PanelTitle("More actions", app)
+    Summary(app)
+    Setting(Lucide.Copy, if (app.sample) "Save a copy" else "Copy to album") { app.panel = Panel.Copy }
+    if (!app.sample) {
+        Setting(Lucide.FolderInput, "Move to album") { app.panel = Panel.Move }
+        if (single != null) Setting(Lucide.FilePen, "Rename") { app.panel = Panel.Rename }
+    }
+    HorizontalDivider(color = ink.outlineVariant, modifier = Modifier.padding(vertical = 4.dp))
+    if (single != null) {
+        Setting(Lucide.ExternalLink, if (desktop) "Open externally" else "Open with") {
+            app.launch(ExternalAction.Open)
+        }
+        if (!desktop) {
+            Setting(Lucide.Pencil, "Edit in another app") { app.launch(ExternalAction.Edit) }
+            if (!single.video) Setting(Lucide.Wallpaper, "Set as") { app.launch(ExternalAction.SetAs) }
+        }
+    }
+    if (desktop) {
+        if (!app.sample && single != null) Setting(Lucide.FolderOpen, "Show in folder") {
+            app.launch(ExternalAction.ShowFolder)
+        }
+        Setting(Lucide.ClipboardCopy, if (single == null) "Copy paths" else "Copy path") {
+            app.launch(ExternalAction.CopyPaths)
+        }
+    }
+    val slides = app.viewer?.items ?: files
+    if (slides.asSequence().filterNot { it.video }.take(2).count() == 2) {
+        Setting(Lucide.ImagePlay, "Slideshow") { app.slideshow(slides) }
+    }
+    Setting(Lucide.Info, "Details") { app.panel = Panel.Details }
+}
+
+@Composable
+internal fun SharePanel(app: Gallery) {
+    PanelTitle("Share", app)
+    Summary(app)
+    Setting(Lucide.ClipboardCopy, "Copy files", "Paste into a chat or file manager") {
+        app.launch(ExternalAction.CopyFiles)
+    }
+    Setting(Lucide.Mail, "Attach to email", "Open your email app with the files attached") {
+        app.launch(ExternalAction.Email)
+    }
+    Setting(Lucide.Copy, if (app.targets.size == 1) "Copy path" else "Copy paths") {
+        app.launch(ExternalAction.CopyPaths)
+    }
+}
+
+@Composable
+internal fun SelectionDetails(app: Gallery) {
+    val files = app.targets
+    PanelTitle("Selection details", app)
+    Summary(app)
+    val facts = remember(files) {
+        val videos = files.count { it.video }
+        val dated = files.filter { it.day != null }
+        buildMap {
+            put("Photos", "${files.size - videos}")
+            put("Videos", "$videos")
+            put("Albums", "${files.mapTo(HashSet()) { it.folder }.size}")
+            val duration = files.sumOf { it.duration }
+            if (duration > 0) put("Video duration", runtime(duration))
+            dated.minByOrNull { it.time }?.let { put("Earliest", "${it.day?.format(shortDate)} · ${it.timeLabel}") }
+            dated.maxByOrNull { it.time }?.let { put("Latest", "${it.day?.format(shortDate)} · ${it.timeLabel}") }
+        }
+    }
+    for ((label, value) in facts) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+            Text(label, color = ink.onSurfaceVariant, modifier = Modifier.weight(.4f))
+            Text(value, modifier = Modifier.weight(.6f))
+        }
+        HorizontalDivider(color = ink.outlineVariant)
+    }
+}
+
+@Composable
+private fun ConfirmRow(app: Gallery, text: String, enabled: Boolean = true, accept: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedButton({ app.panel = null }, Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Cancel") }
+        Button(accept, Modifier.weight(1.2f).heightIn(min = 48.dp), enabled = enabled) { Text(text) }
+    }
+}
+
+@Composable
+internal fun DeletePanel(app: Gallery) {
+    val trash = app.platform.actions.trash
+    val verb = when {
+        app.sample -> "Remove"
+        trash -> "Move to trash"
+        else -> "Delete permanently"
+    }
+    PanelTitle("$verb?", app)
+    Summary(app)
+    Text(when {
+        app.sample -> "Only the sample gallery changes. Restore removed samples in Settings."
+        trash && app.platform.desktop -> "The selected files will leave this folder. Restore them from your desktop’s Trash."
+        trash -> "Android will ask for confirmation. You can undo this here or restore the files from your device’s trash."
+        else -> "These files will be permanently deleted from this device. This can’t be undone."
+    }, style = type.bodyMedium, color = ink.onSurfaceVariant)
+    ConfirmRow(app, verb) { app.submit(FileTask(FileAction.Delete, app.targets)) }
+}
+
+@Composable
+private fun NameEntry(app: Gallery, current: String = "", suffix: String = "", button: String, submit: (String) -> Unit) {
+    var text by remember { mutableStateOf(TextFieldValue(current, TextRange(0, current.length))) }
+    val name = text.text.trim()
+    val error = when {
+        name.isEmpty() -> null
+        !validName(name) || !validName(name + suffix) -> "Use a shorter name without leading dots or special characters."
+        else -> null
+    }
+    val valid = error == null && name.isNotEmpty() && name != current
+    val focus = remember { FocusRequester() }
+    OutlinedTextField(
+        value = text, onValueChange = { if (it.text.length <= 255) text = it },
+        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        label = { Text(if (current.isEmpty()) "Album name" else "File name") },
+        suffix = if (suffix.isEmpty()) null else ({ Text(suffix) }),
+        singleLine = true, isError = error != null,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { if (valid) submit(name + suffix) }),
+    )
+    if (error != null) Text(error, color = ink.primary, style = type.bodySmall)
+    ConfirmRow(app, button, valid) { submit(name + suffix) }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+@Composable
+internal fun RenamePanel(app: Gallery) {
+    val file = app.targets.singleOrNull() ?: return
+    val suffix = file.name.suffix()
+    PanelTitle("Rename", app)
+    Summary(app)
+    NameEntry(app, file.name.removeSuffix(suffix), suffix, "Save") {
+        app.submit(FileTask(FileAction.Rename, listOf(file), it))
+    }
+}
+
+@Composable
+internal fun DestinationPanel(app: Gallery, move: Boolean) {
+    val files = app.targets
+    val actions = app.platform.actions
+    val operation = if (move) FileAction.Move else FileAction.Copy
+    val title = if (app.sample) "Save a copy" else "${operation.verb} to album"
+    var creating by remember { mutableStateOf(false) }
+    fun submit(path: String) = app.submit(FileTask(operation, files, path))
+    PanelTitle(if (creating) "New album" else title, app)
+    Summary(app)
+    if (creating) {
+        Text(if (app.platform.desktop) "Create a folder in your library." else "Create a folder in DCIM.",
+            style = type.bodySmall, color = ink.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
+        NameEntry(app, button = operation.verb) { name -> actions.newAlbum(name)?.let(::submit) }
+        return
+    }
+    if (!app.sample || !app.platform.desktop) {
+        Setting(Lucide.FolderPlus, "New album") { creating = true }
+    }
+    if (app.platform.desktop && !move) {
+        Setting(Lucide.FolderOpen, "Choose folder") { actions.chooseFolder()?.let(::submit) }
+    }
+    if (app.sample) {
+        if (!app.platform.desktop) Setting(Lucide.Download, "Save to DCIM/Lilyflower") {
+            actions.newAlbum("Lilyflower")?.let(::submit)
+        }
+        return
+    }
+    val library = app.items
+    val destinations by produceState<List<Album>?>(null, library, files, move) {
+        value = withContext(Dispatchers.Default) {
+            val photos = files.any { !it.video }
+            val videos = files.any { it.video }
+            val sources = if (move) files.mapTo(HashSet()) { it.folder } else emptySet()
+            albums(library.orEmpty()).filter {
+                it.folder !in sources && actions.acceptsAlbum(it.folder, photos, videos)
+            }.sortedBy { it.title.lowercase() }
+        }
+    }
+    destinations?.let { list ->
+        if (list.isNotEmpty()) {
+            PanelLabel("Albums")
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                items(list, key = { it.folder }) { album ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .clickable { submit(album.folder) }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, album.cover, 224) }
+                        Column(Modifier.weight(1f)) {
+                            Text(album.title, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(album.folder, color = ink.onSurfaceVariant, style = type.bodySmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(Lucide.ChevronRight, null, Modifier.size(18.dp), ink.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TaskProgress(app: Gallery, task: FileTask) {
+    var show by remember(task) { mutableStateOf(false) }
+    LaunchedEffect(task) { delay(300); show = true }
+    // Block taps immediately, without flashing a dialog for fast operations.
+    if (!show) {
+        Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) {})
+    } else Dialog(onDismissRequest = {}) {
+        Surface(shape = RoundedCornerShape(20.dp), color = ink.surface) {
+            Column(Modifier.padding(22.dp).widthIn(max = 340.dp)) {
+                Text("${task.action.verb} · ${task.files.countLabel()}", style = type.titleMedium)
+                Spacer(Modifier.height(16.dp))
+                if (app.processed == 0) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else LinearProgressIndicator({ app.processed.toFloat() / task.files.size }, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}

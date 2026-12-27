@@ -14,8 +14,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
-enum class Panel { Settings, Layout, Details, Filters }
-data class Viewer(val items: List<Media>, val start: Int)
+enum class Panel { Settings, Layout, Details, Filters, Actions, Share, Delete, Rename, Copy, Move }
+class Viewer(val items: List<Media>, val start: Int, val slideshow: Boolean = false)
 
 class Preferences(private val platform: Platform) {
     var appearance by mutableStateOf(Appearance.entries.find { it.name == platform.setting("theme") } ?: Appearance.System)
@@ -68,9 +68,25 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     var state by mutableStateOf(Browser())
     var selected by mutableStateOf(emptySet<String>())
     var viewer by mutableStateOf<Viewer?>(null)
-    var detail by mutableStateOf<Media?>(null)
-    var panel by mutableStateOf<Panel?>(null)
-    var notice by mutableStateOf<String?>(null)
+    var targets by mutableStateOf(emptyList<Media>())
+        private set
+    private var openPanel by mutableStateOf<Panel?>(null)
+    var panel: Panel?
+        get() = openPanel
+        set(value) {
+            openPanel = value
+            if (value == null) targets = emptyList()
+        }
+    var notice by mutableStateOf<Notice?>(null)
+    var task by mutableStateOf<FileTask?>(null)
+        private set
+    var processed by mutableIntStateOf(0)
+        private set
+    private var hiddenSamples by mutableStateOf(
+        if (sample) platform.setting("hidden-samples")?.lines()?.filter(String::isNotBlank)?.toSet().orEmpty()
+        else emptySet(),
+    )
+    val removedSamples get() = hiddenSamples.size
     private val favoriteKey = if (sample) "demo-favorites" else "favorites"
     var favorites by mutableStateOf(platform.setting(favoriteKey)?.lines()?.filter(String::isNotBlank)?.toSet().orEmpty())
         private set
@@ -117,15 +133,147 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         if (files === items && progress.failed == 0) indexed = enabled
     }
 
-    fun share(files: List<Media>) {
-        if (!platform.send(files)) notice = "Unable to open another app for this selection."
-        else selected = emptySet()
+    fun show(panel: Panel, files: List<Media>) {
+        if (files.isEmpty() || task != null) return
+        targets = files
+        this.panel = panel
     }
 
-    val canBack get() = panel != null || viewer != null || selected.isNotEmpty() || state != Browser() || sample
+    fun share(files: List<Media>) {
+        when {
+            platform.desktop -> show(Panel.Share, files)
+            files.size > 500 -> notice = Notice("Share up to 500 items at a time.")
+            else -> launch(ExternalAction.Share, files)
+        }
+    }
+
+    fun launch(action: ExternalAction, files: List<Media> = targets) {
+        if (files.isEmpty() || task != null) return
+        panel = null
+        if (!platform.actions.launch(action, files)) {
+            notice = Notice(when (action) {
+                ExternalAction.Email -> "Couldn’t open your email app. Try copying the files instead."
+                ExternalAction.CopyPaths, ExternalAction.CopyFiles -> "Couldn’t access the clipboard."
+                else -> "No compatible app could open this selection."
+            })
+            return
+        }
+        when (action) {
+            ExternalAction.CopyFiles -> notice = Notice("Files copied to the clipboard")
+            ExternalAction.CopyPaths -> notice = Notice("Paths copied to the clipboard")
+            ExternalAction.Email, ExternalAction.Share -> selected = emptySet()
+            else -> Unit
+        }
+    }
+
+    fun submit(request: FileTask) {
+        if (task != null || request.files.first().sample != sample) return
+        panel = null
+        notice = null
+        processed = 0
+        task = request
+    }
+
+    fun slideshow(files: List<Media>) {
+        val photos = files.filterNot { it.video }
+        val start = photos.indexOfFirst { it.uri == targets.firstOrNull()?.uri }.coerceAtLeast(0)
+        panel = null
+        if (photos.size < 2) {
+            notice = Notice("Choose at least two photos for a slideshow.")
+        } else {
+            selected = emptySet()
+            viewer = Viewer(photos, start, slideshow = true)
+        }
+    }
+
+    private fun hideSamples(hidden: Set<String>) {
+        platform.save("hidden-samples", hidden.joinToString("\n"))
+        hiddenSamples = hidden
+    }
+
+    fun restoreSamples() {
+        hideSamples(emptySet())
+        panel = null
+        notice = Notice("Sample gallery restored")
+        refreshLibrary()
+    }
+
+    suspend fun execute(request: FileTask) {
+        val (action, files) = request
+        try {
+            // Samples are installed assets. Removing one only changes the
+            // demo's visibility preference, never the packaged file.
+            val result = if (sample && action != FileAction.Copy) {
+                val names = files.map { it.name }.toSet()
+                when (action) {
+                    FileAction.Delete -> hideSamples(hiddenSamples + names)
+                    FileAction.Restore -> hideSamples(hiddenSamples - names)
+                    else -> error("Read-only samples")
+                }
+                FileResult(files.associate { it.uri to null })
+            } else withContext(Dispatchers.IO) {
+                platform.actions.perform(request) { processed = it }
+            }
+            val changed = result.changed
+            val trash = !sample && platform.actions.trash
+            if (changed.isNotEmpty()) {
+                selected = selected - changed.keys
+                if (action == FileAction.Rename || action == FileAction.Move ||
+                    (action == FileAction.Delete && !sample && !trash)
+                ) {
+                    val moved = favorites.intersect(changed.keys)
+                    if (moved.isNotEmpty()) {
+                        favorites = (favorites - moved) + moved.mapNotNull { changed[it] }
+                        platform.save(favoriteKey, favorites.joinToString("\n"))
+                    }
+                }
+                if (action == FileAction.Delete) {
+                    viewer?.let { old ->
+                        val at = old.items.indexOfFirst { it.uri in changed }
+                        if (at >= 0) {
+                            val rest = old.items.filterNot { it.uri in changed }
+                            viewer = if (rest.isEmpty()) null else Viewer(rest, at.coerceAtMost(rest.lastIndex))
+                        }
+                    }
+                } else if (action == FileAction.Move || action == FileAction.Rename) {
+                    viewer = null
+                }
+            }
+            val undo = if (action == FileAction.Delete && changed.isNotEmpty() &&
+                (sample || platform.actions.canRestore)
+            ) FileTask(FileAction.Restore, files.filter { it.uri in changed }) else null
+            val count = files.countLabel()
+            val message = when {
+                changed.isEmpty() && result.cancelled -> return
+                result.error != null -> result.error
+                changed.isEmpty() && action == FileAction.Delete && platform.desktop ->
+                    "Couldn’t move to Trash. Check that the files and desktop trash service are available."
+                changed.isEmpty() -> "Couldn’t ${action.verb.lowercase()} $count. Check access, names and free space."
+                changed.size != files.size -> "${changed.size} of ${files.size} completed. Remaining items were kept."
+                action == FileAction.Copy -> "Copied $count"
+                action == FileAction.Move -> "Moved $count"
+                action == FileAction.Rename -> "Renamed to ${request.target}"
+                action == FileAction.Restore -> "Restored $count"
+                sample -> "Removed $count from the sample gallery"
+                trash -> "Moved $count to trash"
+                else -> "Deleted $count"
+            }
+            notice = Notice(message, undo)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            notice = Notice("Couldn’t complete this action. Check file access and available space.")
+        } finally {
+            task = null
+            refreshLibrary()
+        }
+    }
+
+    val canBack get() = task != null || panel != null || viewer != null || selected.isNotEmpty() || state != Browser() || sample
 
     fun back(exitSample: () -> Unit) {
         when {
+            task != null -> return
             panel != null -> panel = null
             viewer != null -> viewer = null
             selected.isNotEmpty() -> selected = emptySet()
@@ -137,6 +285,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     }
 
     suspend fun load() {
+        if (task != null) return
         readError = false
         try {
             val previous = items
@@ -145,7 +294,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             if (previous != null && current != null && current == previousStamp) return
             loading = true
             val update = withContext(Dispatchers.IO) {
-                val snapshot = (if (sample) platform.samples() else platform.scan())
+                val snapshot = (if (sample) platform.samples().filterNot { it.name in hiddenSamples } else platform.scan())
                     .sortedWith { a, b -> b.time.compareTo(a.time) }
                 // There is no previous selection, viewer or cached preview to
                 // validate on first open. Avoid a second map of every URI.
@@ -157,8 +306,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 if (available != null) {
                     selected = selected.intersect(available.keys)
                     if (viewer?.items?.any { available[it.uri]?.revision != it.revision } == true) viewer = null
-                    detail = detail?.let { available[it.uri] }
-                    if (detail == null && panel == Panel.Details) panel = null
+                    if (targets.any { available[it.uri] != it }) panel = null
                     thumbnails.retain(available)
                 }
                 if (state.album != null && snapshot.none { it.folder == state.album }) visit(Browser(Section.Albums))
@@ -170,7 +318,6 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         } catch (_: Exception) {
             thumbnails.clear()
             viewer = null
-            detail = null
             selected = emptySet()
             panel = null
             items = null
@@ -218,10 +365,15 @@ fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamp
             app.progress = Progress(error = true)
         }
     }
+    LaunchedEffect(app, app.task) { app.task?.let { app.execute(it) } }
     LaunchedEffect(app, app.notice) {
         val message = app.notice ?: return@LaunchedEffect
-        app.messages.showSnackbar(message)
+        val answer = app.messages.showSnackbar(
+            message.text, actionLabel = message.undo?.let { "Undo" },
+            duration = if (message.undo != null) SnackbarDuration.Long else SnackbarDuration.Short,
+        )
         app.notice = null
+        if (answer == SnackbarResult.ActionPerformed) message.undo?.let(app::submit)
     }
     LilyTheme(platform.faces, dark) {
         Surface(Modifier.fillMaxSize(), color = if (app.viewer == null) ink.surface else androidx.compose.ui.graphics.Color.Black) {
@@ -233,11 +385,15 @@ fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamp
                 } else {
                     key(app) {
                         Collection(app, leavePreview, active)
-                        app.viewer?.let { Lightbox(app, it) }
+                        app.viewer?.let { viewer -> key(viewer) { Lightbox(app, viewer, active) } }
                         PanelHost(app, leavePreview)
+                        app.task?.let { TaskProgress(app, it) }
                     }
                 }
-                SnackbarHost(app.messages, Modifier.align(Alignment.BottomCenter).padding(18.dp))
+                SnackbarHost(app.messages, Modifier.align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(bottom = if (app.viewer != null || app.selected.isNotEmpty() ||
+                        (!platform.desktop && !app.state.searching)) 76.dp else 0.dp))
             }
         }
     }

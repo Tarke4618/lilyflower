@@ -16,6 +16,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -49,7 +52,17 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
     }
     val scope = rememberCoroutineScope()
     val folders = screen.section == Section.Albums && screen.album == null && !screen.searching
-    if (app.platform.desktop && !screen.searching && app.viewer == null && app.panel == null) {
+    val selected = remember(listing, app.items, app.selected) {
+        if (app.selected.isEmpty()) emptyList() else {
+            val visible = listing.items.filter { it.uri in app.selected }
+            // Results can be re-ranked or unavailable while the encoder is
+            // suspended. Keep actions consistent with the selection count.
+            if (visible.size == app.selected.size) visible else app.items.orEmpty().filter { it.uri in app.selected }
+        }
+    }
+    if (app.platform.desktop && (!screen.searching || selected.isNotEmpty()) &&
+        app.viewer == null && app.panel == null && app.task == null
+    ) {
         app.platform.Shortcuts { key ->
             when {
                 key.type != KeyEventType.KeyDown -> false
@@ -58,6 +71,12 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
                     true
                 }
                 key.key == Key.MoveHome -> { scope.launch { grid.scrollToItem(0) }; true }
+                selected.isNotEmpty() && key.key == Key.Delete -> { app.show(Panel.Delete, selected); true }
+                selected.size == 1 && key.key == Key.F2 && !app.sample -> { app.show(Panel.Rename, selected); true }
+                selected.isNotEmpty() && key.isCtrlPressed && key.key == Key.C -> {
+                    app.launch(if (key.isShiftPressed) ExternalAction.CopyPaths else ExternalAction.CopyFiles, selected)
+                    true
+                }
                 app.selected.isNotEmpty() -> false
                 key.isCtrlPressed && key.key == Key.F -> { app.visit(screen.copy(searching = true)); true }
                 key.isCtrlPressed && key.key == Key.R -> { app.refreshLibrary(); true }
@@ -76,7 +95,7 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
             if (wide) Sidebar(app, exitSample)
             Column(Modifier.weight(1f)) {
                 when {
-                    app.selected.isNotEmpty() -> SelectionBar(app, space, listing.items)
+                    app.selected.isNotEmpty() -> SelectionBar(app, space, listing.items, selected)
                     screen.searching -> SearchHeader(app, listing, space)
                     else -> Header(app, wide, space, exitSample)
                 }
@@ -116,7 +135,8 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
                         }
                     }
                 }
-                if (!wide && !screen.searching && app.selected.isEmpty()) BottomTabs(app)
+                if (app.selected.isNotEmpty()) ActionStrip(app, selected, viewer = false)
+                else if (!wide && !screen.searching) BottomTabs(app)
             }
         }
     }
@@ -277,26 +297,20 @@ private fun SearchButton(app: Gallery, wide: Boolean = false) {
 }
 
 @Composable
-private fun SelectionBar(app: Gallery, space: Dp, items: List<Media>) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = space, vertical = 12.dp),
+private fun SelectionBar(app: Gallery, space: Dp, items: List<Media>, selected: List<Media>) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = space, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Action(Lucide.X, "Cancel selection") { app.selected = emptySet() }
-        Text("${app.selected.size} selected", Modifier.weight(1f), style = type.titleMedium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(start = 4.dp)) {
+            Text("${app.selected.size} selected", style = type.titleMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val total = remember(selected) { selected.sumOf { it.bytes } }
+            if (total > 0) Text(fileSize(total), style = type.bodySmall, color = ink.onSurfaceVariant)
+        }
         if (items.size > app.selected.size) {
-            Action(Lucide.ListChecks, "Select all") { app.selectAll(items) }
+            TextButton({ app.selectAll(items) }) { Text("Select all") }
         }
-        val all = app.favorites.containsAll(app.selected)
-        Action(if (all) Lucide.HeartOff else Lucide.Heart, if (all) "Unfavorite selected" else "Favorite selected",
-            tint = ink.primary) {
-            app.toggleFavorites(app.selected)
-            app.selected = emptySet()
-        }
-        if (!app.platform.desktop && !app.sample) {
-            Action(Lucide.Share2, "Share selected") {
-                app.share(app.items.orEmpty().filter { it.uri in app.selected })
-            }
-        }
+        Action(Lucide.Info, "Selection details") { app.show(Panel.Details, selected) }
     }
 }
 
@@ -389,6 +403,8 @@ private fun EmptyCollection(app: Gallery) {
         }
         section == Section.Favorites -> EmptyMessage(Lucide.Heart, "No favorites yet",
             "Open a photo or video and tap the heart to keep it here.", "Browse photos") { app.visit(Browser()) }
+        app.sample && app.removedSamples > 0 -> EmptyMessage(section.icon, "No samples here",
+            "You can bring back the original sample gallery anytime.", "Restore samples", app::restoreSamples)
         else -> EmptyMessage(section.icon, "No ${section.label.lowercase()} here",
             if (app.platform.desktop) "Choose another folder, or refresh after adding files."
             else "Add media to your device or check which items Lilyflower can see.",
@@ -446,7 +462,17 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
     val hovered = hover != null && hover.collectIsHoveredAsState().value && !selecting
     val radius = RoundedCornerShape(if (landscape) 14.dp else 9.dp)
     Column(Modifier.fillMaxWidth().clip(radius)
-        .then(if (hover != null) Modifier.hoverable(hover) else Modifier)
+        .then(if (hover != null) Modifier.hoverable(hover).pointerInput(file.uri) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                        app.select(file.uri)
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
+        } else Modifier)
         .combinedClickable(
             onLongClickLabel = "Select ${file.name}",
             onLongClick = { app.select(file.uri) },
@@ -475,6 +501,13 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
             ) {
                 if (active) Icon(Lucide.Check, null, Modifier.size(15.dp), ink.onPrimary)
             } else if (hovered) {
+                IconButton(
+                    onClick = { app.select(file.uri) },
+                    modifier = Modifier.align(Alignment.TopStart).padding(5.dp).size(34.dp)
+                        .background(Color.Black.copy(alpha = .56f), CircleShape),
+                ) {
+                    Icon(Lucide.CircleCheck, "Select ${file.name}", Modifier.size(18.dp), Color.White)
+                }
                 IconButton(
                     onClick = { app.toggleFavorites(setOf(file.uri)) },
                     modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(34.dp)

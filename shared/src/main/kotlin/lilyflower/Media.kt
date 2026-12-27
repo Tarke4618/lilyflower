@@ -96,6 +96,7 @@ interface Platform {
     val version: String
     val data: File
     val faces: Faces
+    val actions: MediaActions
     fun setting(key: String): String?
     fun save(key: String, value: String)
     fun access(): Access
@@ -109,7 +110,6 @@ interface Platform {
     fun tokenPages(): TokenPages = ArchivedPages(modelFile("tokens.zip"))
     fun decode(item: Media, edge: Int, full: Boolean): ImageBitmap?
     fun details(item: Media): Map<String, String>
-    fun send(items: List<Media>): Boolean
 
     @Composable
     fun Back(enabled: Boolean, action: () -> Unit)

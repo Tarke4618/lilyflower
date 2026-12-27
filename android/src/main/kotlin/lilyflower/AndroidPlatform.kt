@@ -1,8 +1,6 @@
 package lilyflower
 
-import android.content.ClipData
 import android.content.Context
-import android.content.Intent
 import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -39,6 +37,7 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
     private val resolver = activity.contentResolver
     override val data: File = activity.noBackupFilesDir
     override val desktop = false
+    override val actions: MediaActions = AndroidFiles(activity)
     override val version = BuildConfig.VERSION_NAME
     override val faces = Faces(
         FontFamily(
@@ -180,7 +179,7 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
 
     override fun details(item: Media) = buildMap {
         val uri = item.uri.toUri()
-        if (!item.sample && Build.VERSION.SDK_INT >= 29) put("Folder", item.folder)
+        if (!item.sample && item.folder.endsWith('/')) put("Folder", item.folder)
         if (item.video) {
             videoMetadata(uri) { meta ->
                 meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull()?.let {
@@ -207,25 +206,6 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
                 }
             }
         }
-    }
-
-    override fun send(items: List<Media>): Boolean {
-        if (items.isEmpty() || items.any { it.sample }) return false
-        val uris = ArrayList(items.map { it.uri.toUri() })
-        val share = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
-            type = when {
-                items.all { it.video } -> "video/*"
-                items.none { it.video } -> "image/*"
-                else -> "*/*"
-            }
-            if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris.first())
-            else putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            clipData = ClipData.newUri(resolver, "Lilyflower", uris.first()).also { data ->
-                uris.drop(1).forEach { data.addItem(ClipData.Item(it)) }
-            }
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        return runCatching { activity.startActivity(Intent.createChooser(share, null)) }.isSuccess
     }
 
     @Composable

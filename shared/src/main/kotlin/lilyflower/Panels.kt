@@ -26,13 +26,21 @@ fun PanelHost(app: Gallery, exitSample: () -> Unit) {
     val panel = app.panel ?: return
     val dismiss = { app.panel = null }
     @Composable fun Body() {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 24.dp)) {
-            when (panel) {
-                Panel.Settings -> SettingsPanel(app, exitSample)
-                Panel.Layout -> LayoutPanel(app)
-                Panel.Filters -> FiltersPanel(app)
-                Panel.Details -> app.detail?.let { DetailsPanel(app, it) }
+        key(panel) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 24.dp)) {
+                when (panel) {
+                    Panel.Settings -> SettingsPanel(app, exitSample)
+                    Panel.Layout -> LayoutPanel(app)
+                    Panel.Filters -> FiltersPanel(app)
+                    Panel.Details -> if (app.targets.size == 1) DetailsPanel(app, app.targets.first())
+                        else SelectionDetails(app)
+                    Panel.Actions -> MoreActions(app)
+                    Panel.Share -> SharePanel(app)
+                    Panel.Rename -> RenamePanel(app)
+                    Panel.Copy, Panel.Move -> DestinationPanel(app, panel == Panel.Move)
+                    Panel.Delete -> DeletePanel(app)
+                }
             }
         }
     }
@@ -67,7 +75,7 @@ fun PanelLabel(label: String) {
 }
 
 @Composable
-private fun Setting(icon: ImageVector, label: String, caption: String? = null, action: () -> Unit) {
+internal fun Setting(icon: ImageVector, label: String, caption: String? = null, action: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = action).padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp),
@@ -99,6 +107,9 @@ private fun SettingsPanel(app: Gallery, exitSample: () -> Unit) {
     }
     Spacer(Modifier.height(16.dp))
     if (app.sample) {
+        if (app.removedSamples > 0) {
+            Setting(Lucide.Undo2, "Restore samples", "${app.removedSamples} removed from this preview", app::restoreSamples)
+        }
         Setting(Lucide.ArrowLeft, "Exit sample gallery", "Samples are separate from your library.") {
             app.panel = null
             exitSample()
@@ -134,7 +145,7 @@ private fun SettingsPanel(app: Gallery, exitSample: () -> Unit) {
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         )
     }
-    Text("TinyCLIP analyzes photos and video previews while the app is open. Turning this off clears the visual index. Your originals are never changed.",
+    Text("TinyCLIP analyzes photos and video previews while the app is open. Turning this off clears the visual index. Indexing never changes your files.",
         style = type.bodySmall, color = ink.onSurfaceVariant)
     if (prefs.visual && (app.progress.error || app.progress.failed > 0)) {
         TextButton(app::retryIndex) { Text("Retry indexing") }

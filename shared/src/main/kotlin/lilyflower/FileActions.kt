@@ -1,0 +1,79 @@
+package lilyflower
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+enum class ExternalAction { Share, Open, Edit, SetAs, ShowFolder, CopyFiles, CopyPaths, Email }
+
+enum class FileAction(val verb: String) {
+    Copy("Copy"), Move("Move"), Rename("Rename"), Delete("Delete"), Restore("Restore"),
+}
+
+/** A snapshot of what the user approved. A refresh or new search must never
+ * substitute a different set of files while a permission dialog is open. */
+data class FileTask(val action: FileAction, val files: List<Media>, val target: String = "") {
+    init {
+        require(files.isNotEmpty())
+        require(files.all { it.sample == files.first().sample })
+        require(action != FileAction.Rename || (files.size == 1 && validName(target)))
+        require(action !in listOf(FileAction.Copy, FileAction.Move) || target.isNotBlank())
+    }
+}
+
+/** A missing entry is a failure, a null value is a successful removal. */
+data class FileResult(
+    val changed: Map<String, String?> = emptyMap(),
+    val cancelled: Boolean = false,
+    val error: String? = null,
+)
+
+interface MediaActions {
+    val trash: Boolean
+    val canRestore: Boolean get() = false
+
+    /** These methods run on the UI thread and may present a system chooser. */
+    fun launch(action: ExternalAction, files: List<Media>): Boolean
+    fun chooseFolder(): String? = null
+    fun newAlbum(name: String): String?
+    fun acceptsAlbum(folder: String, photos: Boolean, videos: Boolean): Boolean
+
+    /** Always called on a worker. Request platform consent on the main thread. */
+    suspend fun perform(task: FileTask, progress: (Int) -> Unit): FileResult
+}
+
+internal class Declined : Exception()
+internal class FileProblem(val explanation: String) : Exception(explanation)
+
+internal suspend fun FileTask.each(progress: (Int) -> Unit, change: suspend (Media) -> String?): FileResult {
+    val changed = linkedMapOf<String, String?>()
+    var problem: String? = null
+    for ((i, item) in files.withIndex()) {
+        currentCoroutineContext().ensureActive()
+        try {
+            val result = change(item)
+            changed[item.uri] = result
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Declined) {
+            return FileResult(changed, cancelled = true)
+        } catch (e: FileProblem) {
+            if (problem == null) problem = e.explanation
+        } catch (_: Exception) {
+            // A locked, changed or missing file must not prevent other operations.
+        }
+        progress(i + 1)
+    }
+    return FileResult(changed, error = if (changed.isEmpty()) problem else null)
+}
+
+/** A single visible file/folder name, valid on Android as well as Linux. */
+internal fun validName(value: String): Boolean =
+    value.isNotBlank() && value == value.trim() && !value.startsWith('.') && !value.endsWith('.') &&
+        value.none { it.isISOControl() || it in "/\\:*?\"<>|" } && value.toByteArray().size <= 255
+
+internal fun String.suffix(): String = lastIndexOf('.').let { if (it > 0) substring(it) else "" }
+
+internal fun List<Media>.countLabel(): String = if (size == 1) "1 item" else "$size items"
+
+class Notice(val text: String, val undo: FileTask? = null)

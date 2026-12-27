@@ -1,0 +1,265 @@
+package lilyflower
+
+import android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+import android.app.RecoverableSecurityException
+import android.content.ClipData
+import android.content.ContentValues
+import android.content.Intent
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.MediaStore.MediaColumns as Columns
+import androidx.annotation.RequiresApi
+import androidx.core.content.FileProvider
+import androidx.core.net.toUri
+import java.io.File
+import java.net.URI
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+internal class AndroidFiles(private val activity: MainActivity) : MediaActions {
+    private val resolver = activity.contentResolver
+    override val trash = Build.VERSION.SDK_INT >= 30
+    override val canRestore = trash
+
+    private fun shareUri(item: Media): Uri = if (item.sample) {
+        FileProvider.getUriForFile(activity, "${activity.packageName}.samples", File(URI(item.uri)))
+    } else item.uri.toUri()
+
+    override fun launch(action: ExternalAction, files: List<Media>): Boolean = runCatching {
+        val uris = files.mapTo(ArrayList(files.size), ::shareUri)
+        val first = uris.first()
+        val mime = when {
+            files.size == 1 && files.first().mime.isNotBlank() -> files.first().mime
+            files.all { it.video } -> "video/*"
+            files.none { it.video } -> "image/*"
+            else -> "*/*"
+        }
+        val intent = when (action) {
+            ExternalAction.Share -> if (uris.size == 1) {
+                Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, first)
+            } else {
+                Intent(Intent.ACTION_SEND_MULTIPLE).setType(mime)
+                    .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            }
+            ExternalAction.Open -> Intent(Intent.ACTION_VIEW).setDataAndType(first, mime)
+            ExternalAction.Edit -> Intent(Intent.ACTION_EDIT).setDataAndType(first, mime)
+            ExternalAction.SetAs -> Intent(Intent.ACTION_ATTACH_DATA).setDataAndType(first, mime)
+                .putExtra("mimeType", mime)
+            else -> return false
+        }
+        intent.clipData = ClipData("Lilyflower", arrayOf(mime), ClipData.Item(first)).also { clip ->
+            for (i in 1 until uris.size) clip.addItem(ClipData.Item(uris[i]))
+        }
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        activity.startActivity(Intent.createChooser(intent, null))
+    }.isSuccess
+
+    override fun newAlbum(name: String) = "DCIM/$name/"
+
+    override fun acceptsAlbum(folder: String, photos: Boolean, videos: Boolean): Boolean {
+        if (!folder.endsWith('/') || folder.dropLast(1).split('/').any { !validName(it) }) return false
+        return when (folder.substringBefore('/')) {
+            Environment.DIRECTORY_DCIM -> true
+            Environment.DIRECTORY_PICTURES -> !videos
+            Environment.DIRECTORY_MOVIES -> !photos
+            else -> false
+        }
+    }
+
+    override suspend fun perform(task: FileTask, progress: (Int) -> Unit): FileResult {
+        val (action, files, target) = task
+        require(files.all { !it.sample } || action == FileAction.Copy)
+        if (action == FileAction.Move || action == FileAction.Copy) {
+            require(acceptsAlbum(target, files.any { !it.video }, files.any { it.video }))
+            if (action == FileAction.Move && files.any { it.folder.equals(target, ignoreCase = true) }) {
+                return FileResult(error = "Choose a different album. Some items are already here.")
+            }
+        }
+        if (action == FileAction.Rename) require(target.suffix() == files.single().name.suffix())
+        if (Build.VERSION.SDK_INT >= 30 && action != FileAction.Copy) return scoped(task, progress)
+        if (Build.VERSION.SDK_INT <= 28 && !activity.granted(WRITE_EXTERNAL_STORAGE) && !activity.approve()) {
+            return FileResult(cancelled = true)
+        }
+        return task.each(progress) { item ->
+            if (!item.sample) checkCurrent(item)
+            if (action == FileAction.Copy) copy(item, target, item.name).toString()
+            else if (Build.VERSION.SDK_INT < 29) legacy(task, item)
+            else updateWithConsent(task, item)
+        }
+    }
+
+    @RequiresApi(29)
+    private suspend fun updateWithConsent(task: FileTask, item: Media): String? = try {
+        update(task, item)
+    } catch (e: RecoverableSecurityException) {
+        // Android 10 grants access to one specific MediaStore row.
+        if (!activity.approve(e.userAction.actionIntent)) throw Declined()
+        checkCurrent(item)
+        update(task, item)
+    }
+
+    @RequiresApi(30)
+    private suspend fun scoped(task: FileTask, progress: (Int) -> Unit): FileResult {
+        val trashRequest = task.action == FileAction.Delete || task.action == FileAction.Restore
+        val changed = linkedMapOf<String, String?>()
+        var processed = 0
+        // Android 16 limits MediaStore consent requests to 2,000 URIs.
+        for (batch in task.files.chunked(2000)) {
+            currentCoroutineContext().ensureActive()
+            try {
+                // Trash is applied by the system immediately after approval.
+                // Check the selection before handing it to the permission UI.
+                if (task.action == FileAction.Delete) {
+                    for (item in batch) {
+                        currentCoroutineContext().ensureActive()
+                        checkCurrent(item)
+                    }
+                }
+                val uris = batch.map { it.uri.toUri() }
+                val request = if (trashRequest) {
+                    MediaStore.createTrashRequest(resolver, uris, task.action == FileAction.Delete)
+                } else {
+                    MediaStore.createWriteRequest(resolver, uris)
+                }
+                if (!activity.approve(request)) return FileResult(changed, cancelled = true)
+                if (trashRequest) {
+                    // RESULT_OK means MediaStore has already done the work.
+                    batch.forEach { changed[it.uri] = null }
+                    progress(changed.size)
+                } else {
+                    val result = task.copy(files = batch).each({ progress(processed + it) }) { item ->
+                        checkCurrent(item)
+                        update(task, item)
+                    }
+                    changed.putAll(result.changed)
+                    if (changed.isEmpty() && result.error != null) return result
+                }
+                processed += batch.size
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FileProblem) {
+                return FileResult(changed, error = e.explanation)
+            } catch (_: Exception) {
+                return FileResult(changed, error = "Android couldn’t authorize this selection. Try fewer items.")
+            }
+        }
+        return FileResult(changed)
+    }
+
+    private fun checkCurrent(item: Media) {
+        val projection = arrayOf(Columns.SIZE, Columns.DATE_MODIFIED, Columns.DISPLAY_NAME)
+        val matches = resolver.query(item.uri.toUri(), projection, null, null, null)?.use {
+            it.moveToFirst() && it.getLong(0) == item.bytes && it.getLong(1) * 1000 == item.changed &&
+                (it.getString(2).isNullOrEmpty() || it.getString(2) == item.name)
+        }
+        if (matches != true) throw FileProblem("A selected file changed or is unavailable. Refresh and try again.")
+    }
+
+    @RequiresApi(29)
+    private fun update(task: FileTask, item: Media): String? {
+        val uri = item.uri.toUri()
+        if (task.action == FileAction.Delete) {
+            check(resolver.delete(uri, null, null) == 1)
+            return null
+        }
+        val values = ContentValues()
+        when (task.action) {
+            FileAction.Move -> values.put(Columns.RELATIVE_PATH, task.target)
+            FileAction.Rename -> {
+                val collection = if (item.video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val exists = resolver.query(collection, arrayOf(Columns._ID),
+                    "${Columns.DISPLAY_NAME} = ? AND ${Columns.RELATIVE_PATH} = ?",
+                    arrayOf(task.target, item.folder), null)?.use { it.moveToFirst() }
+                if (exists == true) throw FileProblem("This album already contains a file with that name.")
+                values.put(Columns.DISPLAY_NAME, task.target)
+            }
+            else -> error("Unexpected file operation")
+        }
+        check(resolver.update(uri, values, null, null) == 1)
+        return item.uri
+    }
+
+    /** Pre-scoped storage: reserve a unique path before writing anything. */
+    @Suppress("DEPRECATION")
+    private fun reserve(folder: String, name: String, rename: Boolean): File {
+        val root = Environment.getExternalStorageDirectory().canonicalFile
+        val dir = File(root, folder)
+        require(dir.canonicalFile == dir && dir.path.startsWith(root.path + "/"))
+        check(dir.isDirectory || dir.mkdirs())
+        val suffix = name.suffix()
+        val stem = name.removeSuffix(suffix)
+        var number = 0
+        while (true) {
+            val dest = File(dir, if (number == 0) name else "$stem ($number)$suffix")
+            if (dest.createNewFile()) return dest
+            if (rename) throw FileProblem("This album already contains a file with that name.")
+            number++
+        }
+    }
+
+    private fun legacy(task: FileTask, item: Media): String? {
+        val source = item.uri.toUri()
+        if (task.action == FileAction.Delete) {
+            check(resolver.delete(source, null, null) == 1)
+            return null
+        }
+        val rename = task.action == FileAction.Rename
+        val folder = if (rename) item.folder else task.target
+        require(folder.endsWith('/') && folder.dropLast(1).split('/').all(::validName))
+        val saved = copy(item, folder, if (rename) task.target else item.name, rename)
+        // Only remove the source after the complete new row is readable.
+        check(resolver.openFileDescriptor(saved, "r")?.use { it.statSize == item.bytes } == true)
+        checkCurrent(item)
+        check(resolver.delete(source, null, null) == 1)
+        return saved.toString()
+    }
+
+    private fun copy(item: Media, folder: String, name: String, rename: Boolean = false): Uri {
+        require(validName(name))
+        val collection = if (Build.VERSION.SDK_INT >= 29) {
+            if (item.video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else if (item.video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val legacy = if (Build.VERSION.SDK_INT < 29) reserve(folder, name, rename) else null
+        var created: Uri? = null
+        try {
+            val values = ContentValues().apply {
+                put(Columns.DISPLAY_NAME, legacy?.name ?: name)
+                if (item.mime.isNotBlank()) put(Columns.MIME_TYPE, item.mime)
+                if (item.source == Timestamp.Captured) put(MediaStore.Images.Media.DATE_TAKEN, item.time)
+                if (Build.VERSION.SDK_INT >= 29) {
+                    put(Columns.RELATIVE_PATH, folder)
+                    put(Columns.IS_PENDING, 1)
+                } else {
+                    @Suppress("DEPRECATION")
+                    put(Columns.DATA, checkNotNull(legacy).absolutePath)
+                }
+            }
+            val output = checkNotNull(resolver.insert(collection, values))
+            created = output
+            val bytes = checkNotNull(resolver.openInputStream(item.uri.toUri())).use { input ->
+                checkNotNull(resolver.openOutputStream(output)).use { input.copyTo(it, 64 * 1024) }
+            }
+            check(bytes > 0 && (item.bytes == 0L || bytes == item.bytes))
+            if (Build.VERSION.SDK_INT >= 29) {
+                val publish = ContentValues().apply { put(Columns.IS_PENDING, 0) }
+                check(resolver.update(output, publish, null, null) == 1)
+            } else {
+                val path = checkNotNull(legacy)
+                if (!item.sample && item.changed > 0) path.setLastModified(item.changed)
+                MediaScannerConnection.scanFile(activity, arrayOf(path.absolutePath), null, null)
+            }
+            return output
+        } catch (e: Exception) {
+            created?.let { runCatching { resolver.delete(it, null, null) } }
+            legacy?.delete()
+            throw e
+        }
+    }
+}

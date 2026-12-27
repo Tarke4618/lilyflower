@@ -5,7 +5,6 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,35 +17,43 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun Lightbox(app: Gallery, viewer: Viewer) {
+fun Lightbox(app: Gallery, viewer: Viewer, active: Boolean) {
     val files = viewer.items
     val pager = rememberPagerState(initialPage = viewer.start) { files.size }
     val current = files[pager.currentPage]
+    val target = remember(current) { listOf(current) }
     val scope = rememberCoroutineScope()
     var zoomed by remember { mutableStateOf(false) }
     var zoomRequest by remember(current) { mutableIntStateOf(0) }
     var controls by remember { mutableStateOf(true) }
+    var playing by remember { mutableStateOf(viewer.slideshow) }
     val focus = remember { FocusRequester() }
     fun move(delta: Int) {
+        playing = false
         val target = pager.currentPage + delta
         if (target in files.indices) scope.launch {
             zoomed = false
             pager.animateScrollToPage(target)
+        }
+    }
+    LaunchedEffect(playing, active, app.panel, app.task, pager.settledPage) {
+        if (playing && active && app.panel == null && app.task == null) {
+            delay(3500)
+            if (pager.currentPage < files.lastIndex) pager.animateScrollToPage(pager.currentPage + 1)
+            else pager.scrollToPage(0)
         }
     }
     LaunchedEffect(current) {
@@ -59,9 +66,17 @@ fun Lightbox(app: Gallery, viewer: Viewer) {
             .onKeyEvent {
                 when {
                     it.type != KeyEventType.KeyDown -> false
+                    app.panel != null || app.task != null -> false
                     it.key == Key.DirectionLeft -> { move(-1); true }
                     it.key == Key.DirectionRight -> { move(1); true }
-                    it.key == Key.Z && !current.video -> { zoomRequest++; true }
+                    it.key == Key.Z && !current.video -> { playing = false; zoomRequest++; true }
+                    it.key == Key.Spacebar && viewer.slideshow -> { playing = !playing; true }
+                    it.key == Key.Delete && app.platform.desktop -> { app.show(Panel.Delete, target); true }
+                    it.key == Key.F2 && !app.sample && app.platform.desktop -> { app.show(Panel.Rename, target); true }
+                    it.isCtrlPressed && it.key == Key.C && app.platform.desktop -> {
+                        app.launch(if (it.isShiftPressed) ExternalAction.CopyPaths else ExternalAction.CopyFiles, target)
+                        true
+                    }
                     else -> false
                 }
             }.focusable(),
@@ -76,8 +91,19 @@ fun Lightbox(app: Gallery, viewer: Viewer) {
                         color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(current.timeLabel, style = type.bodySmall, color = Color.LightGray)
                 }
+                if (viewer.slideshow) {
+                    Action(if (playing) Lucide.Pause else Lucide.Play,
+                        if (playing) "Pause slideshow" else "Play slideshow", tint = Color.White) { playing = !playing }
+                }
+                if (!current.video) {
+                    Action(if (zoomed) Lucide.ZoomOut else Lucide.ZoomIn,
+                        if (zoomed) "Reset" else "Zoom", tint = Color.White) {
+                        playing = false
+                        zoomRequest++
+                    }
+                }
                 Text("${pager.currentPage + 1} / ${files.size}",
-                    Modifier.background(Color(0xFF252528), CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
+                    Modifier.background(Color(0xFF252528), RoundedCornerShape(20.dp)).padding(horizontal = 10.dp, vertical = 7.dp),
                     color = Color.White, style = type.labelMedium)
             }
         }
@@ -97,7 +123,7 @@ fun Lightbox(app: Gallery, viewer: Viewer) {
                 } else {
                     val interactive = i == pager.settledPage && i == pager.currentPage && !media.video
                     Preview(app, media, interactive = interactive, zoomRequest = if (interactive) zoomRequest else 0,
-                        onZoom = { zoomed = it }, onTap = { controls = !controls })
+                        onZoom = { zoomed = it; if (it) playing = false }, onTap = { controls = !controls })
                 }
             }
             if (controls && app.platform.desktop) {
@@ -111,43 +137,7 @@ fun Lightbox(app: Gallery, viewer: Viewer) {
                 }
             }
         }
-        if (controls) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp), Alignment.Center) {
-                Row(Modifier.widthIn(max = if (app.sample) 330.dp else 468.dp).fillMaxWidth()
-                    .background(Color(0xFF1E1E21), RoundedCornerShape(23.dp)).padding(4.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    val starred = current.uri in app.favorites
-                    ViewerAction(Lucide.Heart, if (starred) "Unfavorite" else "Favorite", starred) {
-                        app.toggleFavorites(setOf(current.uri))
-                    }
-                    if (!current.video) {
-                        ViewerAction(if (zoomed) Lucide.ZoomOut else Lucide.ZoomIn, if (zoomed) "Reset" else "Zoom") {
-                            zoomRequest++
-                        }
-                    }
-                    ViewerAction(Lucide.Info, "Details") {
-                        app.detail = current
-                        app.panel = Panel.Details
-                    }
-                    if (!app.sample) {
-                        ViewerAction(if (app.platform.desktop) Lucide.FolderOpen else Lucide.Share2,
-                            if (app.platform.desktop) "Show in folder" else "Share") { app.share(listOf(current)) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RowScope.ViewerAction(icon: ImageVector, title: String, starred: Boolean = false, action: () -> Unit) {
-    val tint = if (starred) Color(0xFFFF7787) else Color.White
-    Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
-        .clickable(role = Role.Button, onClick = action).padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        if (starred) FilledHeart(22.dp, tint) else Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
-        Text(title, style = type.labelSmall, color = tint, textAlign = TextAlign.Center,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (controls) ActionStrip(app, target, viewer = true)
     }
 }
 

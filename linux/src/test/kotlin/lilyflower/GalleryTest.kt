@@ -170,12 +170,11 @@ class GalleryTest {
             gallery.selected = both.map { it.uri }.toSet()
             gallery.toggleFavorites(gallery.selected)
             gallery.viewer = Viewer(both, both.indexOf(original))
-            gallery.detail = original
-            gallery.panel = Panel.Details
+            gallery.show(Panel.Details, listOf(original))
             assertTrue(removed.delete())
             gallery.load()
             assertNull(gallery.viewer)
-            assertNull(gallery.detail)
+            assertTrue(gallery.targets.isEmpty())
             assertNull(gallery.panel)
             assertEquals(setOf(kept.toURI().toASCIIString()), gallery.selected)
             val reopened = Gallery(platform, Access.Full, Preferences(platform))

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+import zlib
 
 PACKAGE = "io.github.tarke4618.lilyflower"
 OUT = Path("build/smoke")
@@ -45,7 +46,7 @@ def tap_bounds(bounds):
     shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
-def find(label, timeout=30):
+def find(label, timeout=30, *, consent=False):
     deadline = time.monotonic() + timeout
     seen = []
     restarted_launcher = False
@@ -63,6 +64,18 @@ def find(label, timeout=30):
         seen = []
         close_launcher = None
         for node in nodes:
+            # AOSP may grant a request for app-owned files immediately. Only
+            # accept a system permission button during the explicit action
+            # under test, never an unrelated dialog or a gallery confirmation.
+            if consent and node.get("package") in (
+                "com.android.providers.media.module", "com.google.android.providers.media.module",
+                "com.android.providers.media", "com.android.packageinstaller",
+                "com.android.permissioncontroller",
+            ) and node.get("resource-id", "").endswith((":id/button1", ":id/permission_allow_button")):
+                print("Approving emulator file request:", node.get("text"), flush=True)
+                tap_bounds([int(v) for v in re.findall(r"\d+", node.get("bounds"))])
+                consent = False
+                break
             for key in ("text", "content-desc"):
                 text = node.get(key, "")
                 if text:
@@ -99,6 +112,7 @@ def launch():
 def install_fixtures():
     # Give the files neutral names: a description match must come from their pixels.
     root = "/sdcard/DCIM/LilyTest"
+    shell(f"test ! -e {root} && test ! -e /sdcard/DCIM/Prints")
     shell("mkdir", "-p", root)
     for source, dest in [
         ("photo_1025.jpg", "IMG_0001.jpg"),
@@ -111,12 +125,105 @@ def install_fixtures():
               "-d", f"file://{root}/{dest}")
 
 
-def smoke(apk):
+def check_share(mime, *sources):
+    tap("Share")
+    tap("ShareProbe")
+    expected = sorted(f"{zlib.crc32(Path('shared/sample', name).read_bytes()):x}" for name in sources)
+    find(f"Received {mime} [{', '.join(expected)}]")
+    shell("input", "keyevent", "KEYCODE_BACK")
+
+
+def verify_file(path, source):
+    actual = subprocess.check_output(["adb", "exec-out", "cat", f"/sdcard/DCIM/{path}"], timeout=15)
+    assert actual == Path("shared/sample", source).read_bytes(), f"Incorrect file: {path}"
+
+
+def check_actions(sdk, receiver):
+    hold("IMG_0002.jpg")
+    tap("IMG_0003.jpg")
+    find("2 selected")
+    tap("Selection details")
+    find("Earliest")
+    capture("selection-details")
+    tap("Dismiss")
+    if receiver:
+        check_share("image/*", "photo_124.jpg", "photo_106.jpg")
+        hold("IMG_0002.jpg")
+        tap("IMG_0003.jpg")
+    tap("Copy to album")
+    find("New album")
+    capture("copy")
+    tap("New album")
+    find("Create a folder in DCIM.")
+    shell("input", "text", "Prints")
+    tap("Copy")
+    find("Search gallery", consent=sdk <= 28)
+    for folder in ("LilyTest", "Prints"):
+        verify_file(f"{folder}/IMG_0002.jpg", "photo_124.jpg")
+        verify_file(f"{folder}/IMG_0003.jpg", "photo_106.jpg")
+
+    # Rename and move a file created by another app, exercising system consent.
+    hold("IMG_0005.jpg")
+    tap("More actions")
+    find("Rename")
+    capture("more")
+    tap("Rename")
+    find("Save")
+    shell("input", "text", "Summit")
+    capture("rename")
+    tap("Save")
+    find("Summit.jpg", consent=True)
+    verify_file("LilyTest/Summit.jpg", "photo_1035.jpg")
+    shell("test ! -e /sdcard/DCIM/LilyTest/IMG_0005.jpg")
+    hold("Summit.jpg")
+    tap("More actions")
+    tap("Move to album")
+    tap("Prints")
+    find("Search gallery", consent=True)
+    verify_file("Prints/Summit.jpg", "photo_1035.jpg")
+    shell("test ! -e /sdcard/DCIM/LilyTest/Summit.jpg")
+
+    # First dismiss the confirmation and verify that the same batch is selected.
+    tap("Albums")
+    tap("Prints")
+    hold("Summit.jpg")
+    tap("Select all")
+    find("3 selected")
+    tap("Delete")
+    find("Cancel")
+    capture("delete")
+    tap("Cancel")
+    find("3 selected")
+    verify_file("Prints/Summit.jpg", "photo_1035.jpg")
+    tap("Delete")
+    tap("Move to trash" if sdk >= 30 else "Delete permanently")
+    if sdk >= 30:
+        undo = find("Undo", consent=True)
+    else:
+        find("Search gallery")
+    for name in ("Summit.jpg", "IMG_0002.jpg", "IMG_0003.jpg"):
+        shell(f"test ! -e /sdcard/DCIM/Prints/{name}")
+    if sdk >= 30:
+        tap_bounds(undo)
+        find("Prints", consent=True)
+        verify_file("Prints/Summit.jpg", "photo_1035.jpg")
+        verify_file("Prints/IMG_0002.jpg", "photo_124.jpg")
+        verify_file("Prints/IMG_0003.jpg", "photo_106.jpg")
+    verify_file("LilyTest/IMG_0002.jpg", "photo_124.jpg")
+    verify_file("LilyTest/IMG_0003.jpg", "photo_106.jpg")
+    tap("Settings")
+    find(f"{7 if sdk >= 30 else 4} items indexed on this device", timeout=90)
+    tap("Dismiss")
+
+
+def smoke(apk, receiver=None):
     assert "1" in (shell("getprop", "ro.kernel.qemu"), shell("getprop", "ro.boot.qemu")), "Use a disposable emulator only"
     assert not shell("pm", "list", "packages", PACKAGE), "Use a fresh device"
     sdk = int(shell("getprop", "ro.build.version.sdk"))
     print(f"Testing Android API {sdk}", flush=True)
     adb("install", apk, timeout=120)
+    if receiver:
+        adb("install", receiver, timeout=60)
     shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
     launch()
     find("Open my gallery")
@@ -138,6 +245,8 @@ def smoke(apk):
     tap("photo_1025.jpg")
     find("Favorite")
     capture("viewer")
+    if receiver:
+        check_share("image/jpeg", "photo_1025.jpg")
     tap("Zoom")
     find("Reset")
     capture("zoom")
@@ -166,6 +275,11 @@ def smoke(apk):
     tap("Select all")
     find("15 selected")
     capture("selection")
+    tap("Delete")
+    tap("Remove")
+    tap("Undo")
+    find("photo_1025.jpg")
+    hold("photo_1025.jpg")
     tap("Cancel selection")
     shell("am", "force-stop", PACKAGE)
     install_fixtures()
@@ -193,6 +307,9 @@ def smoke(apk):
     tap("VID_0004.mp4")
     find("Play video")
     capture("player")
+    if receiver:
+        check_share("video/mp4", "flower.mp4")
+        find("Play video")
     first = video_pixels()
     tap("Play video")
     find("Replay video", timeout=35)
@@ -225,13 +342,14 @@ def smoke(apk):
     tap("Dismiss")
     find("IMG_0005.jpg")
     capture("charcoal")
+    check_actions(sdk, receiver)
     print("Android smoke test passed")
 
 
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     try:
-        smoke(sys.argv[1])
+        smoke(*sys.argv[1:])
     except Exception:
         capture("failure")
         (OUT / "logcat.txt").write_text(adb("logcat", "-d", "-t", "1200"))
