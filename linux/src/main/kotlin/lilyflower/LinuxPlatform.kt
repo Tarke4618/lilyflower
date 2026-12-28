@@ -126,6 +126,7 @@ class LinuxPlatform(
     override fun manageAccess() = requestAccess()
 
     override suspend fun scan() = catalog.scan(checkNotNull(folder))
+    override suspend fun scanAfterCopy(copies: List<CopiedFile>) = catalog.scan(checkNotNull(folder), copies)
 
     override fun sampleFile(name: String) = File(
         System.getProperty("lilyflower.sample")?.let(::File) ?: File(base, "sample"), name,

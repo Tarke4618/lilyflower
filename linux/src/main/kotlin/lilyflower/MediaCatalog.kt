@@ -63,7 +63,7 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
         }
     }
 
-    suspend fun scan(folder: File): List<Media> = withContext(Dispatchers.IO) {
+    suspend fun scan(folder: File, copies: List<CopiedFile> = emptyList()): List<Media> = withContext(Dispatchers.IO) {
         val root = folder.toPath().toRealPath()
         check(Files.isDirectory(root) && Files.isReadable(root))
         val zone = ZoneId.systemDefault().id
@@ -101,6 +101,23 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
                 return FileVisitResult.CONTINUE
             }
         })
+        val added = pending.isNotEmpty()
+        if (added && previous != null && copies.isNotEmpty()) {
+            // The walk must confirm both the staged file's exact identity
+            // and a still-readable source before reusing EXIF/ffprobe data.
+            val outputs = copies.associateBy { it.changeToken }
+            pending.removeAll { entry ->
+                val copy = outputs[entry.identity] ?: return@removeAll false
+                val source = copy.source
+                val id = source.changeToken as? LinuxFileId ?: return@removeAll false
+                if (entry.stamp.size != source.bytes || entry.file.toURI().toASCIIString() != copy.uri ||
+                    !source.name.endsWith(".${entry.stamp.extension}", ignoreCase = true)
+                ) return@removeAll false
+                val old = Stamp(id.modified, source.bytes, id.indexStamp, entry.stamp.extension)
+                entry.info = previous[old]?.takeIf { it.used }?.info
+                entry.info != null
+            }
+        }
         // Bound the number of external ffprobe processes and do not queue a
         // coroutine per file. Preserve the original order regardless of timing.
         coroutineScope {
@@ -116,7 +133,7 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
             }
         }
         context.ensureActive()
-        if (previous == null || pending.isNotEmpty() || previous.values.any { !it.used }) {
+        if (previous == null || added || previous.values.any { !it.used }) {
             write(root, zone, files)
         }
         files.map { it.media(labels) }

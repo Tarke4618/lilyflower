@@ -95,8 +95,12 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     var notice by mutableStateOf<Notice?>(null)
     // Resolve the actual output on the next scan. A copy may have received
     // a collision suffix, or may be outside the open desktop library.
-    private class Saved(val text: String, val uri: String, val folder: String, val preview: Boolean)
+    private class Saved(
+        val text: String, val uri: String, val folder: String, val preview: Boolean, val changeToken: Any?,
+    )
     private var saved: Saved? = null
+    private var copies = emptyList<CopiedFile>()
+    private var copyKeys = ""
     var task by mutableStateOf<FileTask?>(null)
         private set
     internal var outgoing by mutableStateOf<ExternalRequest?>(null)
@@ -180,7 +184,9 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     private fun reportSaved(available: Map<String, Media>?) {
         val output = saved ?: return
         saved = null
-        val file = available?.get(output.uri)?.takeIf { it.folder == output.folder }
+        val file = available?.get(output.uri)?.takeIf {
+            it.folder == output.folder && (output.changeToken == null || it.changeToken == output.changeToken)
+        }
         if (notice == null) notice = Notice(output.text, file?.let { Notice.View(it, output.preview) })
     }
 
@@ -199,8 +205,10 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         val enabled = prefs.visual
         if (indexed == enabled) return
         indexed = null
+        val reuse = copyKeys
+        copyKeys = ""
         if (enabled) {
-            index.index(files) { progress = it }
+            index.index(files, reuse) { progress = it }
         } else {
             index.clear()
             progress = Progress()
@@ -311,6 +319,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 platform.actions.perform(request) { processed = it }
             }
             val changed = result.changed
+            if (action == FileAction.Copy && !sample) copies = result.copies
             val trash = !sample && platform.actions.trash
             // Declining system consent should behave like Cancel in the review.
             // Once a batch runs, only the attempted files are eligible for retry.
@@ -368,7 +377,8 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             val output = if (sample || changed.size != files.size) null else changed.values.firstOrNull()
             if (output != null && action != FileAction.Restore) {
                 val folder = if (action == FileAction.Rename) files.first().folder else request.target
-                saved = Saved(message, output, folder, action == FileAction.Edit)
+                val token = result.copies.firstOrNull { it.uri == output }?.changeToken
+                saved = Saved(message, output, folder, action == FileAction.Edit, token)
             } else notice = Notice(message, recovery)
         } catch (e: CancellationException) {
             throw e
@@ -396,30 +406,43 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         }
     }
 
+    private class Scan(
+        val items: List<Media>, val available: Map<String, Media>?,
+        val parents: Map<String, String>, val copyKeys: String,
+    )
+
     suspend fun load() {
         if (task != null) return
         readError = false
         try {
             val started = refresh
             val previous = items
+            val copied = copies
             val previousStamp = stamp
             val current = if (access == Access.Full) withContext(Dispatchers.IO) { platform.libraryStamp() } else null
             if (previous != null && current != null && current == previousStamp) return
             loading = true
             val update = withContext(Dispatchers.IO) {
-                val snapshot = (if (sample) platform.samples().filterNot { it.name in hiddenSamples } else platform.scan())
-                    .sortedWith { a, b -> b.time.compareTo(a.time) }
+                val snapshot = when {
+                    sample -> platform.samples().filterNot { it.name in hiddenSamples }
+                    copied.isNotEmpty() -> platform.scanAfterCopy(copied)
+                    else -> platform.scan()
+                }.sortedWith { a, b -> b.time.compareTo(a.time) }
                 // There is no previous selection, viewer or cached preview to
                 // validate on first open. Avoid a second map of every URI.
-                if (previous == snapshot) null else Triple(
-                    snapshot, previous?.let { snapshot.associateBy(Media::uri) }, albumParents(snapshot),
-                )
+                if (previous == snapshot) null else {
+                    val available = previous?.let { snapshot.associateBy(Media::uri) }
+                    val reuse = if (prefs.visual) verifiedCopyKeys(copied, available) else ""
+                    Scan(snapshot, available, albumParents(snapshot), reuse)
+                }
             }
             // A scan begun before a file operation cannot resolve its result.
             if (task != null || refresh != started) return
             stamp = current
+            copies = emptyList()
             if (update != null) {
-                val (snapshot, available, labels) = update
+                val snapshot = update.items
+                val available = update.available
                 if (available != null) {
                     // A newly scanned file can occupy an old URI. Do not carry
                     // a selection, viewer or confirmation over to a replacement.
@@ -437,10 +460,11 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 }
                 if (state.album != null && snapshot.none { it.folder == state.album }) visit(Browser(Section.Albums))
                 indexed = null
-                parents = labels
+                parents = update.parents
+                copyKeys = update.copyKeys
                 items = snapshot
             }
-            reportSaved(update?.second)
+            reportSaved(update?.available)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -450,6 +474,8 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             panel = null
             items = null
             parents = emptyMap()
+            copies = emptyList()
+            copyKeys = ""
             stamp = null
             indexed = null
             readError = true

@@ -129,7 +129,8 @@ internal class LinuxFiles(
             if (action == FileAction.Move) require(dir.startsWith(root!!))
             Destination(dir)
         } else null
-        return task.each(progress) { item ->
+        val copies = mutableListOf<CopiedFile>()
+        val result = task.each(progress) { item ->
             val source = File(URI(item.uri)).toPath()
             destination?.verify()
             verifySource(item, source, root)
@@ -157,11 +158,13 @@ internal class LinuxFiles(
                         saved
                     }
                 }
-                FileAction.Copy, FileAction.Edit -> copy(item, source, root, destination!!, task.edit)
+                FileAction.Copy -> copy(item, source, root, destination!!, null, copies)
+                FileAction.Edit -> copy(item, source, root, destination!!, task.edit)
                 FileAction.Restore -> error("Use the desktop trash to restore files")
             }
             output?.toFile()?.toURI()?.toASCIIString()
         }
+        return if (copies.isEmpty()) result else result.copy(copies = copies)
     }
 
     private fun verifySource(item: Media, source: Path, root: Path?): BasicFileAttributes {
@@ -174,7 +177,10 @@ internal class LinuxFiles(
         return attrs
     }
 
-    private fun copy(item: Media, source: Path, root: Path?, destination: Destination, edit: PhotoEdit?): Path {
+    private fun copy(
+        item: Media, source: Path, root: Path?, destination: Destination, edit: PhotoEdit?,
+        copies: MutableList<CopiedFile>? = null,
+    ): Path {
         // Never expose a partial media file to the scanner, even on a full drive.
         val temp = Files.createTempFile(destination.path, ".lilyflower-", ".part")
         val key = temp.attributes().fileKey()
@@ -198,8 +204,14 @@ internal class LinuxFiles(
                 Files.setLastModifiedTime(temp, original.lastModifiedTime())
             }
             val name = if (edit == null) item.name else item.editName
+            // Capture the staged inode, not whatever might occupy the final
+            // path after publication. Outside-library exports need no index.
+            val token = if (copies != null && root != null && destination.path.startsWith(root) && key != null) {
+                temp.attributes().takeIf { it.fileKey() == key }?.identity()
+            } else null
             val saved = checkNotNull(place(temp, destination.path, name))
             published = true
+            if (token != null) copies?.add(CopiedFile(item, saved.toFile().toURI().toASCIIString(), token))
             return saved
         } finally {
             if (!published) {

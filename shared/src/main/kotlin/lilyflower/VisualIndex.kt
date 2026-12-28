@@ -40,8 +40,8 @@ internal object Native {
     }
     external fun tokens(text: String): LongArray
     external fun release(path: String)
-    fun reconcile(path: String, keys: String) = reconcile(path, keys, LongArray(0))
-    external fun reconcile(path: String, keys: String, stamps: LongArray): IntArray
+    fun reconcile(path: String, keys: String) = reconcile(path, keys, LongArray(0), "")
+    external fun reconcile(path: String, keys: String, stamps: LongArray, copies: String): IntArray
     fun save(path: String, key: String, input: FloatArray, pixels: IntArray) = save(path, key, input, pixels, 0)
     external fun save(path: String, key: String, input: FloatArray, pixels: IntArray, stamp: Long): Int
     external fun scores(path: String, keys: String, input: FloatArray): FloatArray
@@ -200,6 +200,24 @@ data class Progress(
 
 private fun List<Media>.keys() = joinToString("\u0000") { it.revision }
 
+/** Only transfer search data for known copies when both exact files are in
+ * this scan. Similar names, matching dates or equal sizes alone do not count. */
+internal fun verifiedCopyKeys(copies: List<CopiedFile>, available: Map<String, Media>?): String {
+    if (copies.isEmpty() || available == null) return ""
+    return buildString {
+        for (copy in copies) {
+            val original = copy.source
+            val output = available[copy.uri] ?: continue
+            if (original.sample || output.sample || output.uri == original.uri ||
+                original.indexStamp == 0L || output.indexStamp == 0L || available[original.uri] != original ||
+                output.changeToken != copy.changeToken || output.bytes != original.bytes ||
+                output.video != original.video || original.bytes <= 0
+            ) continue
+            append(original.revision).append('\u0000').append(output.revision).append('\u0000')
+        }
+    }
+}
+
 class VisualIndex @JvmOverloads constructor(
     private val platform: Platform,
     sample: Boolean,
@@ -239,18 +257,23 @@ class VisualIndex @JvmOverloads constructor(
     suspend fun index(
         items: List<Media>,
         update: (Progress) -> Unit,
+    ) = index(items, "", update)
+
+    internal suspend fun index(
+        items: List<Media>, copies: String,
+        update: (Progress) -> Unit,
     ) = withContext(Dispatchers.IO) {
         writer.withLock {
             try {
-                updateIndex(items, update)
+                updateIndex(items, copies, update)
             } finally {
                 Native.release(path)
             }
         }
     }
 
-    private suspend fun updateIndex(items: List<Media>, update: (Progress) -> Unit) {
-        val colors = Native.reconcile(path, items.keys(), LongArray(items.size) { items[it].indexStamp })
+    private suspend fun updateIndex(items: List<Media>, copies: String, update: (Progress) -> Unit) {
+        val colors = Native.reconcile(path, items.keys(), LongArray(items.size) { items[it].indexStamp }, copies)
         palette.clear()
         for ((i, mask) in colors.withIndex()) {
             if (mask >= 0) palette[items[i].revision] = mask

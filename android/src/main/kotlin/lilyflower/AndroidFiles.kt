@@ -132,17 +132,37 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
             return FileResult(cancelled = true)
         }
         val paths = ArrayList<String>()
+        val copies = mutableListOf<CopiedFile>()
+        val rememberCopies = action == FileAction.Copy && Build.VERSION.SDK_INT >= 30 &&
+            !files.first().sample && platform.setting("visual") != "off"
         try {
-            return task.each(progress) { item ->
+            val result = task.each(progress) { item ->
                 if (!item.sample) checkCurrent(item)
                 if (task.edit != null) copy(item, target, item.editName, paths, edit = task.edit).toString()
-                else if (action == FileAction.Copy) copy(item, target, item.name, paths).toString()
-                else if (Build.VERSION.SDK_INT < 29) legacy(task, item, paths)
+                else if (action == FileAction.Copy) {
+                    val uri = copy(item, target, item.name, paths)
+                    if (rememberCopies) {
+                        copyGeneration(uri)?.let { copies.add(CopiedFile(item, uri.toString(), it)) }
+                    }
+                    uri.toString()
+                } else if (Build.VERSION.SDK_INT < 29) legacy(task, item, paths)
                 else updateWithConsent(task, item)
             }
+            return if (copies.isEmpty()) result else result.copy(copies = copies)
         } finally {
             if (paths.isNotEmpty()) scanLegacy(paths)
         }
+    }
+
+    // A provider may still be processing metadata. Missing or changed
+    // generations fall back to normal indexing without failing a saved copy.
+    @RequiresApi(30)
+    private fun copyGeneration(uri: Uri): Long? = try {
+        resolver.query(uri, arrayOf(Columns.GENERATION_MODIFIED), null, null, null)?.use {
+            if (it.moveToFirst()) it.getLong(0).takeIf { value -> value > 0 } else null
+        }
+    } catch (_: RuntimeException) {
+        null
     }
 
     /** On Android 7–9, one scanner connection processes the paths in order.

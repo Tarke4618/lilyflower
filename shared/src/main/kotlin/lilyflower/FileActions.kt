@@ -38,7 +38,12 @@ data class FileResult(
     val changed: Map<String, String?> = emptyMap(),
     val cancelled: Boolean = false,
     val error: String? = null,
+    val copies: List<CopiedFile> = emptyList(),
 )
+
+/** One successful byte copy with the identity of the file we published.
+ * Used only until the next scan, never for edits or as proof of write access. */
+class CopiedFile(val source: Media, val uri: String, val changeToken: Any)
 
 data class TrashedMedia(val file: Media, val expires: LocalDate?)
 

@@ -231,7 +231,7 @@ impl Index {
     }
 
     /// Retire removed, modified, and newly inaccessible rows in one transaction.
-    pub fn reconcile(&mut self, keys: &str, stamps: &[i64]) -> Result<Vec<i32>> {
+    pub fn reconcile(&mut self, keys: &str, stamps: &[i64], copies: &str) -> Result<Vec<i32>> {
         let count = keys.split_terminator('\0').count();
         if !stamps.is_empty() && stamps.len() != count {
             return Err("Missing file identities".into());
@@ -270,12 +270,6 @@ impl Index {
                 stale.push((key.to_owned(), stamp, row.get::<_, i32>(1)?));
             }
         }
-        if !unstamped.is_empty() {
-            let mut set = tx.prepare("UPDATE media SET stamp = ? WHERE id = ?")?;
-            for (key, stamp) in unstamped {
-                set.execute(params![stamp, key])?;
-            }
-        }
         let removed = !stale.is_empty();
         if removed {
             let mut missing = HashMap::new();
@@ -299,6 +293,33 @@ impl Index {
                     }
                 }
                 remove.execute([key])?;
+            }
+        }
+        // Only explicit, verified source/destination pairs from this scan.
+        // Keep the packed vector in SQLite and give the new row its own stamp.
+        // Do this before adopting legacy rows whose identity we do not know.
+        if !copies.is_empty() && !stamps.is_empty() {
+            let mut insert = tx.prepare(
+                "INSERT OR IGNORE INTO media (id, colors, vector, stamp)
+                 SELECT ?, colors, vector, ? FROM media WHERE id = ? AND stamp = ?",
+            )?;
+            let mut pairs = copies.split_terminator('\0');
+            while let (Some(from), Some(to)) = (pairs.next(), pairs.next()) {
+                let (Some(&src), Some(&dst)) = (wanted.get(from), wanted.get(to)) else {
+                    continue;
+                };
+                if colors[src] < 0 || colors[dst] >= 0 || stamps[src] == 0 || stamps[dst] == 0 {
+                    continue;
+                }
+                if insert.execute(params![to, stamps[dst], from, stamps[src]])? == 1 {
+                    colors[dst] = colors[src];
+                }
+            }
+        }
+        if !unstamped.is_empty() {
+            let mut set = tx.prepare("UPDATE media SET stamp = ? WHERE id = ?")?;
+            for (key, stamp) in unstamped {
+                set.execute(params![stamp, key])?;
             }
         }
         tx.commit()?;
@@ -359,12 +380,12 @@ mod tests {
         db.save("cat", 1, v.clone(), 0)?;
         v.swap(0, 1);
         db.save("sea", 32, v.clone(), 0)?;
-        assert_eq!(db.reconcile("sea\0cat\0new", &[])?, [32, 1, -1]);
+        assert_eq!(db.reconcile("sea\0cat\0new", &[], "")?, [32, 1, -1]);
         assert_eq!(db.scores("cat\0sea", v.clone())?, [0.0, 1.0]);
-        assert_eq!(db.reconcile("cat", &[])?, [1]);
+        assert_eq!(db.reconcile("cat", &[], "")?, [1]);
         assert!(db.scores("sea", v)?[0].is_infinite());
-        assert!(db.reconcile("", &[])?.is_empty());
-        assert_eq!(db.reconcile("cat", &[])?, [-1]);
+        assert!(db.reconcile("", &[], "")?.is_empty());
+        assert_eq!(db.reconcile("cat", &[], "")?, [-1]);
         Ok(())
     }
 
@@ -377,11 +398,51 @@ mod tests {
         db.save("content://images/1|55|100", 10, v.clone(), 28)?;
         db.save("content://images/3|55|100", 11, v.clone(), 29)?;
         let next = "file:/b/one.jpg|55|100\0file:/a/two.jpg|55|100\0content://images/2|55|100\0content://images/3|55|100";
-        assert!(db.reconcile(next, &[413]).is_err());
-        assert_eq!(db.reconcile(next, &[413, 415, 28, 32])?, [8, -1, -1, -1]);
+        assert!(db.reconcile(next, &[413], "").is_err());
+        assert_eq!(
+            db.reconcile(next, &[413, 415, 28, 32], "")?,
+            [8, -1, -1, -1]
+        );
         assert!(db.scores("file:/a/one.jpg|55|100", v.clone())?[0].is_infinite());
         assert!(db.scores(next, v)?[0] > 0.99);
-        assert_eq!(db.reconcile("file:/b/one.jpg|55|101", &[413])?, [-1]);
+        assert_eq!(db.reconcile("file:/b/one.jpg|55|101", &[413], "")?, [-1]);
+        Ok(())
+    }
+
+    #[test]
+    fn copies_keep_their_own_identity_and_survive_removing_the_source() -> Result<()> {
+        let mut db = Index::open(":memory:")?;
+        let v: Vec<_> = (0..DIM).map(|i| (i as f32).sin()).collect();
+        db.save("source", 17, v.clone(), 11)?;
+        db.save("existing", 32, vec![1.0; DIM], 12)?;
+        let files = "new\0existing\0source\0another";
+        let copies = "source\0new\0source\0existing\0source\0another\0";
+        assert_eq!(
+            db.reconcile(files, &[13, 12, 11, 14], copies)?,
+            [17, 32, 17, 17]
+        );
+        let scores = db.scores(files, v.clone())?;
+        assert_eq!(scores[0], scores[2]);
+        assert_eq!(scores[3], scores[2]);
+        assert_ne!(scores[1], scores[2]);
+        assert_eq!(db.reconcile("new\0another", &[13, 15], "")?, [17, -1]);
+        assert_eq!(db.scores("new", v)?, [scores[2]]);
+        Ok(())
+    }
+
+    #[test]
+    fn missing_replaced_and_unstamped_files_do_not_supply_copy_data() -> Result<()> {
+        let mut db = Index::open(":memory:")?;
+        for (id, stamp) in [("gone", 7), ("changed", 8), ("legacy", 0), ("same", 9)] {
+            db.save(id, 1, vec![1.0; DIM], stamp)?;
+        }
+        let files = "changed\0legacy\0same\0a\0b\0c\0d\0e";
+        let copies = "gone\0a\0changed\0b\0legacy\0c\0same\0d\0same\0hidden\0missing\0e";
+        assert_eq!(
+            db.reconcile(files, &[18, 2, 9, 3, 4, 5, 0, 6], copies)?,
+            [-1, 1, 1, -1, -1, -1, -1, -1]
+        );
+        assert!(db.scores("hidden", vec![1.0; DIM])?[0].is_infinite());
         Ok(())
     }
 
@@ -396,9 +457,9 @@ mod tests {
         prepare(&mut raw)?;
         prepare(&mut raw)?;
         let mut db = Index(raw);
-        assert_eq!(db.reconcile("photo", &[100])?, [24]);
-        assert_eq!(db.reconcile("photo", &[100])?, [24]);
-        assert_eq!(db.reconcile("photo", &[101])?, [-1]);
+        assert_eq!(db.reconcile("photo", &[100], "")?, [24]);
+        assert_eq!(db.reconcile("photo", &[100], "")?, [24]);
+        assert_eq!(db.reconcile("photo", &[101], "")?, [-1]);
         Ok(())
     }
 
@@ -435,12 +496,12 @@ mod tests {
         prepare(&mut raw)?;
         prepare(&mut raw)?;
         let mut db = Index(raw);
-        assert_eq!(db.reconcile("old\0new", &[19, 20])?, [5, -1]);
+        assert_eq!(db.reconcile("old\0new", &[19, 20], "")?, [5, -1]);
         let result = db.scores("old\0new", image)?;
         assert!((result[0] - 1.0).abs() < 0.0001);
         assert!(result[1].is_infinite());
-        assert_eq!(db.reconcile("old", &[19])?, [5]);
-        assert_eq!(db.reconcile("old", &[21])?, [-1]);
+        assert_eq!(db.reconcile("old", &[19], "")?, [5]);
+        assert_eq!(db.reconcile("old", &[21], "")?, [-1]);
         Ok(())
     }
 

@@ -120,6 +120,86 @@ class FileActionsTest {
         assertNull(app.notice?.action)
     }
 
+    @Test fun verifiedMixedCopiesAreSearchableWithoutOpeningTheImageModelAgain() = library { base, root ->
+        base.sampleFile("photo_124.jpg").copyTo(File(root, "花.jpg"))
+        base.sampleFile("flower.mp4").copyTo(File(root, "clip.mp4"))
+        var visionLoads = 0
+        val platform = object : Platform by base {
+            override fun modelFile(name: String): File {
+                if (name == "image.onnx") visionLoads++
+                return base.modelFile(name)
+            }
+        }
+        val app = Gallery(platform, Access.Full, Preferences(platform))
+        app.load()
+        app.syncIndex()
+        val originals = app.items.orEmpty()
+        assertEquals(Progress(2, 2), app.progress)
+        assertEquals(1, visionLoads)
+        app.runChange(FileAction.Copy, originals, root.path)
+        app.syncIndex()
+        assertEquals(Progress(4, 4), app.progress)
+        assertEquals(1, visionLoads)
+        val query = app.index.text("a boat on the water")
+        app.index.releaseText()
+        val newFiles = app.items.orEmpty().filter { it !in originals }
+        assertEquals(setOf("花 (1).jpg", "clip (1).mp4"), newFiles.map { it.name }.toSet())
+        for (copy in newFiles) {
+            val original = originals.single { it.video == copy.video }
+            assertNotEquals(original.changeToken, copy.changeToken)
+            assertEquals(original.duration, copy.duration)
+            assertEquals(original.dimensions, copy.dimensions)
+            assertEquals(app.index.colors(original), app.index.colors(copy))
+            val scores = app.index.scores(listOf(original, copy), query)
+            assertTrue(scores[0].isFinite())
+            assertEquals(scores[0], scores[1])
+        }
+        val reopened = Gallery(platform, Access.Full, Preferences(platform))
+        reopened.load()
+        reopened.syncIndex()
+        assertEquals(Progress(4, 4), reopened.progress)
+        assertEquals(1, visionLoads)
+        // An edit is a distinct image, even when saved alongside the source.
+        val photo = originals.single { !it.video }
+        app.submit(FileTask(FileAction.Edit, listOf(photo), root.path, PhotoEdit().rotate()))
+        app.execute(assertNotNull(app.task))
+        app.load()
+        app.syncIndex()
+        assertEquals(Progress(5, 5), app.progress)
+        assertEquals(2, visionLoads)
+    }
+
+    @Test fun replacingACopyBeforeRefreshInvalidatesMetadataSearchDataAndShortcut() = library { platform, root ->
+        platform.sampleFile("photo_1003.jpg").copyTo(File(root, "portrait.jpg"))
+        val app = Gallery(platform, Access.Full, Preferences(platform))
+        app.load()
+        app.syncIndex()
+        val original = app.items.orEmpty().single()
+        val album = File(root, "Other")
+        app.submit(FileTask(FileAction.Copy, listOf(original), album.path))
+        app.execute(assertNotNull(app.task))
+        val saved = File(album, original.name).toPath()
+        val swap = saved.resolveSibling("swap.part")
+        val boat = platform.sampleFile("photo_124.jpg").readBytes()
+        assertTrue(boat.size < original.bytes)
+        Files.write(swap, boat.copyOf(original.bytes.toInt()))
+        Files.setLastModifiedTime(swap, Files.getLastModifiedTime(saved))
+        Files.move(swap, saved, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        app.load()
+        assertEquals("Copied 1 item", app.notice?.text)
+        assertNull(app.notice?.action)
+        val replacement = app.items.orEmpty().single { it.folder == album.path }
+        assertEquals(original.bytes, replacement.bytes)
+        assertEquals(original.changed, replacement.changed)
+        assertEquals("1280 × 853", replacement.dimensions)
+        assertNotEquals(original.dimensions, replacement.dimensions)
+        app.syncIndex()
+        val query = app.index.text("a boat on the water")
+        app.index.releaseText()
+        val scores = app.index.scores(listOf(original, replacement), query)
+        assertTrue(scores[1] > .19f && scores[1] > scores[0])
+    }
+
     @Test fun editedCopyCanBePreviewedAndOldLinksExpireOnRefresh() = library { platform, root ->
         platform.sampleFile("photo_124.jpg").copyTo(File(root, "boat.jpg"))
         val app = Gallery(platform, Access.Full, Preferences(platform))

@@ -118,6 +118,8 @@ interface Platform {
     /** A non-null value may be reused only for the same complete, accessible library. */
     fun libraryStamp(): Any? = null
     suspend fun scan(): List<Media>
+    /** A folder scanner can reuse metadata for the files it just copied. */
+    suspend fun scanAfterCopy(copies: List<CopiedFile>): List<Media> = scan()
     fun sampleFile(name: String): File
     fun modelFile(name: String): File
     fun tokenPages(): TokenPages = ArchivedPages(modelFile("tokens.zip"))

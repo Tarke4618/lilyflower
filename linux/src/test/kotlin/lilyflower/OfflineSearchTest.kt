@@ -210,6 +210,25 @@ class OfflineSearchTest {
         }
     }
 
+    @Test fun copyHintsRequireBothVisibleMediaStoreGenerationsAndMatchingContents() {
+        val source = Media("content://images/1", "a.jpg", "Camera", "DCIM/Camera/", false,
+            101, Timestamp.Captured, 120, 4096, changeToken = 18L)
+        val target = source.copy(uri = "content://images/2", folder = "DCIM/Prints/", album = "Prints",
+            changed = 888, changeToken = 45L)
+        val hints = listOf(CopiedFile(source, target.uri, 45L))
+        fun keys(vararg visible: Media) = verifiedCopyKeys(hints, visible.associateBy { it.uri })
+        assertEquals("${source.revision}\u0000${target.revision}\u0000", keys(target, source))
+        assertEquals("", keys(source))
+        assertEquals("", keys(target))
+        assertEquals("", keys(source.copy(changeToken = 19L), target))
+        assertEquals("", keys(source, target.copy(changeToken = 46L)))
+        assertEquals("", keys(source, target.copy(bytes = 4095)))
+        assertEquals("", keys(source, target.copy(video = true)))
+        val legacy = source.copy(changeToken = null)
+        assertEquals("", verifiedCopyKeys(listOf(CopiedFile(legacy, target.uri, 45L)),
+            listOf(legacy, target).associateBy { it.uri }))
+    }
+
     @Test fun movingDoesNotRepeatInferenceAndReplacementsInvalidateEvenAfterRestart() = runBlocking {
         val temp = Files.createTempDirectory("lilyflower-revision").toFile()
         try {

@@ -114,15 +114,17 @@ pub extern "system" fn Java_lilyflower_Native_reconcile(
     path: JString,
     keys: JString,
     stamps: JLongArray,
+    copies: JString,
 ) -> jintArray {
     bridge(env, |env| {
         let keys = String::from(env.get_string(&keys)?);
+        let copies = String::from(env.get_string(&copies)?);
         let mut ids = vec![0; env.get_array_length(&stamps)? as usize];
         if !ids.is_empty() {
             env.get_long_array_region(&stamps, 0, &mut ids)?;
         }
         let colors = with_index(env.get_string(&path)?.into(), |db| {
-            db.reconcile(&keys, &ids)
+            db.reconcile(&keys, &ids, &copies)
         })?;
         let result = env.new_int_array(colors.len() as i32)?;
         env.set_int_array_region(&result, 0, &colors)?;
