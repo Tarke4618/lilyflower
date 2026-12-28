@@ -222,5 +222,6 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
     }
 
     @Composable
-    override fun Video(item: Media, modifier: Modifier) = VideoPlayer(activity, item, modifier)
+    override fun Video(item: Media, modifier: Modifier, openExternally: () -> Unit) =
+        VideoPlayer(activity, item, modifier, openExternally)
 }

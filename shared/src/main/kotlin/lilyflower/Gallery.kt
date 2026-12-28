@@ -91,6 +91,9 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     var notice by mutableStateOf<Notice?>(null)
     var task by mutableStateOf<FileTask?>(null)
         private set
+    internal var outgoing by mutableStateOf<ExternalRequest?>(null)
+        private set
+    internal val busy get() = task != null || outgoing != null
     var processed by mutableIntStateOf(0)
         private set
     private var hiddenSamples by mutableStateOf(
@@ -170,7 +173,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     }
 
     fun show(panel: Panel, files: List<Media>) {
-        if (files.isEmpty() || task != null) return
+        if (files.isEmpty() || busy) return
         targets = files
         this.panel = panel
     }
@@ -184,8 +187,28 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     }
 
     fun launch(action: ExternalAction, files: List<Media> = targets) {
-        if (files.isEmpty() || task != null) return
+        if (files.isEmpty() || busy) return
         panel = null
+        outgoing = ExternalRequest(action, files)
+    }
+
+    internal suspend fun dispatch(request: ExternalRequest) {
+        val action = request.action
+        val files = request.files
+        try {
+            withContext(Dispatchers.IO) { platform.actions.verifyAccess(files) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (outgoing === request) {
+                notice = Notice("A selected file changed or is unavailable. Review your selection and try again.")
+                outgoing = null
+                refreshLibrary()
+            }
+            return
+        }
+        if (outgoing !== request) return
+        outgoing = null
         if (!platform.actions.launch(action, files)) {
             notice = Notice(when (action) {
                 ExternalAction.Email -> "Couldn’t open your email app. Try copying the files instead."
@@ -203,7 +226,12 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     }
 
     fun submit(request: FileTask) {
-        if (task != null || request.files.first().sample != sample) return
+        if (busy || request.files.first().sample != sample) return
+        if (request.action == FileAction.Delete && selected.size > request.files.size) {
+            // Files explicitly kept in the confirmation should not remain
+            // selected for the next action, even if this batch partially fails.
+            selected = request.files.mapTo(HashSet()) { it.uri }
+        }
         panel = null
         notice = null
         processed = 0
@@ -307,11 +335,12 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         }
     }
 
-    val canBack get() = task != null || panel != null || viewer != null || selecting || state != Browser() || sample
+    val canBack get() = busy || panel != null || viewer != null || selecting || state != Browser() || sample
 
     fun back(exitSample: () -> Unit) {
         when {
             task != null -> return
+            outgoing != null -> outgoing = null
             panel != null -> panel = null
             viewer != null -> viewer = null
             selecting -> selected = emptySet()
@@ -411,6 +440,7 @@ fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamp
         }
     }
     LaunchedEffect(app, app.task) { app.task?.let { app.execute(it) } }
+    LaunchedEffect(app, app.outgoing) { app.outgoing?.let { app.dispatch(it) } }
     LaunchedEffect(app, app.notice) {
         val message = app.notice ?: return@LaunchedEffect
         val answer = app.messages.showSnackbar(
@@ -433,6 +463,7 @@ fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamp
                         app.viewer?.let { viewer -> key(viewer) { Lightbox(app, viewer, active) } }
                         PanelHost(app, leavePreview)
                         app.task?.let { TaskProgress(app, it) }
+                        app.outgoing?.let { CheckingFiles(app) }
                     }
                 }
                 SnackbarHost(app.messages, Modifier.align(Alignment.BottomCenter)

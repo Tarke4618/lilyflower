@@ -25,7 +25,9 @@ import io.github.tarke4618.lilyflower.R
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun VideoPlayer(activity: MainActivity, item: Media, modifier: Modifier) = key(item.revision) {
+internal fun VideoPlayer(
+    activity: MainActivity, item: Media, modifier: Modifier, openExternally: () -> Unit,
+) = key(item) {
     val player = remember {
         ExoPlayer.Builder(activity).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -69,8 +71,11 @@ internal fun VideoPlayer(activity: MainActivity, item: Media, modifier: Modifier
     }
     Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
         if (failed) {
-            Text("This video couldn’t be played. Check the file or its format.",
-                Modifier.padding(28.dp), color = Color.White)
+            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("This video couldn’t be played. Check the file or its format.", color = Color.White)
+                Button(openExternally) { Text("Open in another player") }
+            }
             return@Box
         }
         val host = LocalView.current as? ViewGroup

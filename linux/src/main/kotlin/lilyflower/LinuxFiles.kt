@@ -17,6 +17,8 @@ import java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.TimeUnit
 import javax.swing.JFileChooser
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 
@@ -63,13 +65,21 @@ internal class LinuxFiles(
         false
     }
 
-    fun open(file: File) = runCatching {
+    private fun open(file: File) = runCatching {
         if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
             Desktop.getDesktop().open(file)
         } else {
             ProcessBuilder("xdg-open", file.absolutePath).start()
         }
     }.isSuccess
+
+    override suspend fun verifyAccess(files: List<Media>) {
+        val root = if (files.first().sample) null else checkNotNull(folder()).toPath().toRealPath()
+        for (item in files) {
+            currentCoroutineContext().ensureActive()
+            verifySource(item, File(URI(item.uri)).toPath(), root)
+        }
+    }
 
     override fun launch(action: ExternalAction, files: List<Media>): Boolean = runCatching {
         val list = files.map { File(URI(it.uri)) }

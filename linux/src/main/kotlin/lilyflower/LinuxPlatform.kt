@@ -23,7 +23,6 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Play
 import java.awt.Window
 import java.io.File
-import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Properties
@@ -172,12 +171,11 @@ class LinuxPlatform(
     }
 
     @Composable
-    override fun Video(item: Media, modifier: Modifier) {
-        var failed by remember(item) { mutableStateOf(false) }
+    override fun Video(item: Media, modifier: Modifier, openExternally: () -> Unit) {
         Box(modifier, contentAlignment = Alignment.Center) {
-            Button(onClick = { failed = !fileActions.open(File(URI(item.uri))) }) {
+            Button(onClick = openExternally) {
                 androidx.compose.material3.Icon(Lucide.Play, null)
-                Text(if (failed) "No video player available" else "Open in video player", Modifier.padding(start = 8.dp))
+                Text("Open in video player", Modifier.padding(start = 8.dp))
             }
         }
     }

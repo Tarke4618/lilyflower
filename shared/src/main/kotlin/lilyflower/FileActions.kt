@@ -6,6 +6,7 @@ import kotlinx.coroutines.ensureActive
 import java.time.LocalDate
 
 enum class ExternalAction { Share, Open, Edit, SetAs, ShowFolder, CopyFiles, CopyPaths, Email }
+internal class ExternalRequest(val action: ExternalAction, val files: List<Media>)
 
 enum class FileAction(val verb: String) {
     Copy("Copy"), Move("Move"), Rename("Rename"), Delete("Delete"), Restore("Restore"), Edit("Save copy"),
@@ -47,6 +48,8 @@ interface MediaActions {
     val deleteNeedsFolder: Boolean get() = false
     suspend fun trashed(): List<TrashedMedia> = emptyList()
     suspend fun openDesktopTrash(): Boolean = false
+    /** Check the entire selection on a worker before passing any files to another app. */
+    suspend fun verifyAccess(files: List<Media>)
 
     /** These methods run on the UI thread and may present a system chooser. */
     fun launch(action: ExternalAction, files: List<Media>): Boolean

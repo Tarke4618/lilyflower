@@ -177,4 +177,47 @@ class OfflineSearchTest {
             tmp.deleteRecursively()
         }
     }
+
+    @Test fun movingDoesNotRepeatInferenceAndReplacementsInvalidateEvenAfterRestart() = runBlocking {
+        val temp = Files.createTempDirectory("lilyflower-revision").toFile()
+        try {
+            val desktop = LinuxPlatform(temp, File(temp, ".settings"))
+            var decodes = 0
+            val platform = object : Platform by desktop {
+                override fun decode(item: Media, edge: Int, full: Boolean) =
+                    desktop.decode(item, edge, full).also { decodes++ }
+            }
+            val source = desktop.sampleFile("photo_1025.jpg").copyTo(File(temp, "before.jpg"))
+            val first = platform.scan().single()
+            val original = VisualIndex(platform, false)
+            original.index(listOf(first)) {}
+            assertEquals(1, decodes)
+            val colors = original.colors(first)
+            val renamed = File(temp, "renamed.jpg")
+            assertTrue(source.renameTo(renamed))
+            val second = platform.scan().single()
+            val moved = VisualIndex(platform, false)
+            moved.index(listOf(second)) {}
+            assertEquals(1, decodes)
+            assertEquals(colors, moved.colors(second))
+            val backup = File(temp, "replacement.part").toPath()
+            val bytes = desktop.sampleFile("photo_124.jpg").readBytes()
+            assertTrue(bytes.size < first.bytes)
+            Files.write(backup, bytes.copyOf(first.bytes.toInt()))
+            Files.setLastModifiedTime(backup, Files.getLastModifiedTime(renamed.toPath()))
+            Files.move(backup, renamed.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            val third = platform.scan().single()
+            assertEquals(second.revision, third.revision)
+            assertNotEquals(second.indexStamp, third.indexStamp)
+            val fresh = VisualIndex(platform, false)
+            fresh.index(listOf(third)) {}
+            assertEquals(2, decodes)
+            assertNotEquals(colors, fresh.colors(third))
+            val query = fresh.text("a boat on water")
+            assertTrue(fresh.scores(listOf(third), query).single() > .19f)
+            fresh.releaseText()
+        } finally {
+            temp.deleteRecursively()
+        }
+    }
 }

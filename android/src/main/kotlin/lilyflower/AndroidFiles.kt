@@ -47,6 +47,25 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
     override suspend fun trashed(): List<TrashedMedia> =
         if (Build.VERSION.SDK_INT >= 30) activity.readTrash() else emptyList()
 
+    override suspend fun verifyAccess(files: List<Media>) {
+        if (files.first().sample) {
+            for (item in files) {
+                currentCoroutineContext().ensureActive()
+                // Android can evict cached samples while the gallery is open.
+                check(item.sample && platform.sampleFile(item.name).length() == item.bytes)
+            }
+        } else if (Build.VERSION.SDK_INT >= 30) {
+            if (trashMatches(files, trashed = false, checkOriginal = true).size != files.size) {
+                throw FileProblem("A selected file changed or is unavailable. Refresh and try again.")
+            }
+        } else {
+            for (item in files) {
+                currentCoroutineContext().ensureActive()
+                checkCurrent(item)
+            }
+        }
+    }
+
     private fun shareUri(item: Media): Uri = if (item.sample) {
         FileProvider.getUriForFile(activity, "${activity.packageName}.samples", File(URI(item.uri)))
     } else item.uri.toUri()
@@ -141,11 +160,7 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
             try {
                 // Trash is applied by the system immediately after approval.
                 // Check the selection before handing it to the permission UI.
-                if (task.action == FileAction.Delete &&
-                    trashMatches(batch, trashed = false, checkOriginal = true).size != batch.size
-                ) {
-                    throw FileProblem("A selected file changed or is unavailable. Refresh and try again.")
-                }
+                if (task.action == FileAction.Delete) verifyAccess(batch)
                 val uris = batch.map { it.uri.toUri() }
                 val request = if (trashRequest) {
                     MediaStore.createTrashRequest(resolver, uris, task.action == FileAction.Delete)

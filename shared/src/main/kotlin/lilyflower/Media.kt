@@ -32,6 +32,11 @@ internal class MediaLabels {
     fun share(value: String) = labels.getOrPut(value) { value }
 }
 
+/** Cache hint only. File operations compare the complete changeToken instead. */
+internal interface FileIdentity {
+    val indexStamp: Long
+}
+
 data class Media(
     val uri: String,
     val name: String,
@@ -52,6 +57,11 @@ data class Media(
     val changeToken: Any? = null,
 ) {
     val revision = "$uri|$changed|$bytes"
+    internal val indexStamp: Long get() = when (val token = changeToken) {
+        is Long -> token // Android MediaStore generation
+        is FileIdentity -> token.indexStamp
+        else -> 0L // Samples and older Android versions only have the revision.
+    }
     val date: LocalDateTime? get() = if (source == Timestamp.Unknown) null else
         Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDateTime()
     val day: LocalDate? = date?.toLocalDate()
@@ -127,7 +137,7 @@ interface Platform {
     fun Scrollbar(state: LazyGridState, modifier: Modifier) = Unit
 
     @Composable
-    fun Video(item: Media, modifier: Modifier)
+    fun Video(item: Media, modifier: Modifier, openExternally: () -> Unit)
 }
 
 // Preview files live outside the user's library. Their example timestamps are

@@ -67,7 +67,7 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
         }
     }
     if (app.platform.desktop && (!screen.searching || app.selecting) &&
-        app.viewer == null && app.panel == null && app.task == null
+        app.viewer == null && app.panel == null && !app.busy
     ) {
         app.platform.Shortcuts { key ->
             when {

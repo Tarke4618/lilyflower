@@ -126,7 +126,18 @@ fn cosine(bytes: &[u8], query: &[f32]) -> Result<f32> {
 
 fn prepare(db: &mut Connection) -> Result<()> {
     let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version == 3 {
+        return Ok(());
+    }
     if version == 2 {
+        // Early 1.0.1 builds already have compact vectors. An unknown stamp
+        // is filled in when we next see the same URI, mtime and byte length.
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "ALTER TABLE media ADD COLUMN stamp INTEGER NOT NULL DEFAULT 0;
+             PRAGMA user_version = 3;",
+        )?;
+        tx.commit()?;
         return Ok(());
     }
     if version != 0 {
@@ -144,14 +155,15 @@ fn prepare(db: &mut Connection) -> Result<()> {
     tx.execute_batch(&format!(
         "CREATE TABLE media (
              id TEXT PRIMARY KEY NOT NULL, colors INTEGER NOT NULL,
-             vector BLOB NOT NULL CHECK(length(vector) = {PACKED})
+             vector BLOB NOT NULL CHECK(length(vector) = {PACKED}),
+             stamp INTEGER NOT NULL DEFAULT 0
          ) WITHOUT ROWID;"
     ))?;
     // v1.0 stored raw floats. Migrate in a single transaction, one row at a
     // time, so upgrades do not have to decode every photo and video again.
     if legacy {
         let mut read = tx.prepare("SELECT id, colors, vector FROM previous_media")?;
-        let mut write = tx.prepare("INSERT INTO media VALUES (?, ?, ?)")?;
+        let mut write = tx.prepare("INSERT INTO media (id, colors, vector) VALUES (?, ?, ?)")?;
         let mut rows = read.query([])?;
         let mut values = [0f32; DIM];
         while let Some(row) = rows.next()? {
@@ -171,7 +183,7 @@ fn prepare(db: &mut Connection) -> Result<()> {
             }
         }
     }
-    tx.execute_batch("DROP TABLE IF EXISTS previous_media; PRAGMA user_version = 2;")?;
+    tx.execute_batch("DROP TABLE IF EXISTS previous_media; PRAGMA user_version = 3;")?;
     tx.commit()?;
     if legacy {
         db.execute_batch("VACUUM;")?;
@@ -186,6 +198,18 @@ fn positions(keys: &str) -> HashMap<&str, usize> {
         .enumerate()
         .map(|(i, key)| (key, i))
         .collect()
+}
+
+// Linux file keys survive moves. Require matching modification time AND size
+// as well as the identity stamp. MediaStore generations are local to volumes
+// and may be shared by unrelated rows; never match them across URIs.
+fn local_file(key: &str, stamp: i64) -> Option<(i64, i64, u64)> {
+    if stamp == 0 || !key.starts_with("file:") {
+        return None;
+    }
+    let (uri_time, bytes) = key.rsplit_once('|')?;
+    let (_, time) = uri_time.rsplit_once('|')?;
+    Some((stamp, time.parse().ok()?, bytes.parse().ok()?))
 }
 
 pub struct Index(Connection);
@@ -207,7 +231,11 @@ impl Index {
     }
 
     /// Retire removed, modified, and newly inaccessible rows in one transaction.
-    pub fn reconcile(&mut self, keys: &str) -> Result<Vec<i32>> {
+    pub fn reconcile(&mut self, keys: &str, stamps: &[i64]) -> Result<Vec<i32>> {
+        let count = keys.split_terminator('\0').count();
+        if !stamps.is_empty() && stamps.len() != count {
+            return Err("Missing file identities".into());
+        }
         if keys.is_empty() {
             // Clear a whole library without copying all of its paths into RAM.
             if self.0.execute("DELETE FROM media", [])? > 0 {
@@ -217,25 +245,59 @@ impl Index {
             return Ok(Vec::new());
         }
         let wanted = positions(keys);
-        let mut colors = vec![-1; keys.split_terminator('\0').count()];
+        let mut colors = vec![-1; count];
         let tx = self.0.transaction()?;
         let mut stale = Vec::new();
+        let mut unstamped = Vec::new();
         {
-            let mut select = tx.prepare("SELECT id, colors FROM media")?;
+            let mut select = tx.prepare("SELECT id, colors, stamp FROM media")?;
             let mut cursor = select.query([])?;
             while let Some(row) = cursor.next()? {
                 let key = row.get_ref(0)?.as_str()?;
-                if let Some(&i) = wanted.get(key) {
-                    colors[i] = row.get(1)?;
-                } else {
-                    stale.push(key.to_owned());
+                let stamp: i64 = row.get(2)?;
+                if let Some((&requested, &i)) = wanted.get_key_value(key) {
+                    let current = stamps.get(i).copied().unwrap_or_default();
+                    if stamp == current || stamp == 0 {
+                        colors[i] = row.get(1)?;
+                        if stamp != current {
+                            // Borrow the caller's key instead of copying each
+                            // path during the first scan of a legacy library.
+                            unstamped.push((requested, current));
+                        }
+                        continue;
+                    }
                 }
+                stale.push((key.to_owned(), stamp, row.get::<_, i32>(1)?));
+            }
+        }
+        if !unstamped.is_empty() {
+            let mut set = tx.prepare("UPDATE media SET stamp = ? WHERE id = ?")?;
+            for (key, stamp) in unstamped {
+                set.execute(params![stamp, key])?;
             }
         }
         let removed = !stale.is_empty();
         if removed {
+            let mut missing = HashMap::new();
+            if !stamps.is_empty() && stale.iter().any(|(k, s, _)| local_file(k, *s).is_some()) {
+                for (&key, &i) in &wanted {
+                    if colors[i] < 0 {
+                        if let Some(id) = local_file(key, stamps[i]) {
+                            missing.insert(id, (key, i));
+                        }
+                    }
+                }
+            }
+            let mut rename = tx.prepare("UPDATE OR IGNORE media SET id = ? WHERE id = ?")?;
             let mut remove = tx.prepare("DELETE FROM media WHERE id = ?")?;
-            for key in stale {
+            for (key, stamp, mask) in stale {
+                if let Some((next, i)) = local_file(&key, stamp).and_then(|id| missing.remove(&id))
+                {
+                    if rename.execute(params![next, key])? == 1 {
+                        colors[i] = mask;
+                        continue;
+                    }
+                }
                 remove.execute([key])?;
             }
         }
@@ -246,11 +308,13 @@ impl Index {
         Ok(colors)
     }
 
-    pub fn save(&self, key: &str, colors: i32, features: Vec<f32>) -> Result<()> {
+    pub fn save(&self, key: &str, colors: i32, features: Vec<f32>, stamp: i64) -> Result<()> {
         let bytes = pack(&features)?;
         self.0
-            .prepare_cached("INSERT OR REPLACE INTO media (id, colors, vector) VALUES (?, ?, ?)")?
-            .execute(params![key, colors, bytes.as_slice()])?;
+            .prepare_cached(
+                "INSERT OR REPLACE INTO media (id, colors, vector, stamp) VALUES (?, ?, ?, ?)",
+            )?
+            .execute(params![key, colors, bytes.as_slice(), stamp])?;
         Ok(())
     }
 
@@ -292,15 +356,49 @@ mod tests {
         let mut db = Index::open(":memory:")?;
         let mut v = vec![0.0; DIM];
         v[0] = 4.0;
-        db.save("cat", 1, v.clone())?;
+        db.save("cat", 1, v.clone(), 0)?;
         v.swap(0, 1);
-        db.save("sea", 32, v.clone())?;
-        assert_eq!(db.reconcile("sea\0cat\0new")?, [32, 1, -1]);
+        db.save("sea", 32, v.clone(), 0)?;
+        assert_eq!(db.reconcile("sea\0cat\0new", &[])?, [32, 1, -1]);
         assert_eq!(db.scores("cat\0sea", v.clone())?, [0.0, 1.0]);
-        assert_eq!(db.reconcile("cat")?, [1]);
+        assert_eq!(db.reconcile("cat", &[])?, [1]);
         assert!(db.scores("sea", v)?[0].is_infinite());
-        assert!(db.reconcile("")?.is_empty());
-        assert_eq!(db.reconcile("cat")?, [-1]);
+        assert!(db.reconcile("", &[])?.is_empty());
+        assert_eq!(db.reconcile("cat", &[])?, [-1]);
+        Ok(())
+    }
+
+    #[test]
+    fn detects_replacements_and_recognizes_local_moves_only() -> Result<()> {
+        let mut db = Index::open(":memory:")?;
+        let v = vec![1.; DIM];
+        db.save("file:/a/one.jpg|55|100", 8, v.clone(), 413)?;
+        db.save("file:/a/two.jpg|55|100", 9, v.clone(), 414)?;
+        db.save("content://images/1|55|100", 10, v.clone(), 28)?;
+        db.save("content://images/3|55|100", 11, v.clone(), 29)?;
+        let next = "file:/b/one.jpg|55|100\0file:/a/two.jpg|55|100\0content://images/2|55|100\0content://images/3|55|100";
+        assert!(db.reconcile(next, &[413]).is_err());
+        assert_eq!(db.reconcile(next, &[413, 415, 28, 32])?, [8, -1, -1, -1]);
+        assert!(db.scores("file:/a/one.jpg|55|100", v.clone())?[0].is_infinite());
+        assert!(db.scores(next, v)?[0] > 0.99);
+        assert_eq!(db.reconcile("file:/b/one.jpg|55|101", &[413])?, [-1]);
+        Ok(())
+    }
+
+    #[test]
+    fn adopts_compact_indexes_without_reencoding_then_validates_stamps() -> Result<()> {
+        let mut raw = Connection::open_in_memory()?;
+        raw.execute_batch(
+            "CREATE TABLE media (id TEXT PRIMARY KEY, colors INTEGER, vector BLOB) WITHOUT ROWID;
+             INSERT INTO media VALUES ('photo', 24, zeroblob(576));
+             PRAGMA user_version = 2;",
+        )?;
+        prepare(&mut raw)?;
+        prepare(&mut raw)?;
+        let mut db = Index(raw);
+        assert_eq!(db.reconcile("photo", &[100])?, [24]);
+        assert_eq!(db.reconcile("photo", &[100])?, [24]);
+        assert_eq!(db.reconcile("photo", &[101])?, [-1]);
         Ok(())
     }
 
@@ -337,10 +435,12 @@ mod tests {
         prepare(&mut raw)?;
         prepare(&mut raw)?;
         let mut db = Index(raw);
-        assert_eq!(db.reconcile("old\0new")?, [5, -1]);
+        assert_eq!(db.reconcile("old\0new", &[19, 20])?, [5, -1]);
         let result = db.scores("old\0new", image)?;
         assert!((result[0] - 1.0).abs() < 0.0001);
         assert!(result[1].is_infinite());
+        assert_eq!(db.reconcile("old", &[19])?, [5]);
+        assert_eq!(db.reconcile("old", &[21])?, [-1]);
         Ok(())
     }
 
@@ -353,7 +453,7 @@ mod tests {
             let k = format!("media{i}");
             let v = unit((0..DIM).map(|j| ((i + j) as f32 * 0.72).sin()).collect())?;
             let reference: f32 = v.iter().zip(&query).map(|(x, y)| x * y).sum();
-            db.save(&k, 1, v)?;
+            db.save(&k, 1, v, 0)?;
             assert!((db.scores(&k, query.clone())?[0] - reference).abs() < 0.002);
             keys.push(k);
         }

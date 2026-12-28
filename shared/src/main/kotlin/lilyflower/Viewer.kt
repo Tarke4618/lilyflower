@@ -49,8 +49,8 @@ fun Lightbox(app: Gallery, viewer: Viewer, active: Boolean) {
             pager.animateScrollToPage(target)
         }
     }
-    LaunchedEffect(playing, active, app.panel, app.task, pager.settledPage) {
-        if (playing && active && app.panel == null && app.task == null) {
+    LaunchedEffect(playing, active, app.panel, app.busy, pager.settledPage) {
+        if (playing && active && app.panel == null && !app.busy) {
             delay(3500)
             if (pager.currentPage < files.lastIndex) pager.animateScrollToPage(pager.currentPage + 1)
             else pager.scrollToPage(0)
@@ -66,7 +66,7 @@ fun Lightbox(app: Gallery, viewer: Viewer, active: Boolean) {
             .onKeyEvent {
                 when {
                     it.type != KeyEventType.KeyDown -> false
-                    app.panel != null || app.task != null -> false
+                    app.panel != null || app.busy -> false
                     it.key == Key.DirectionLeft -> { move(-1); true }
                     it.key == Key.DirectionRight -> { move(1); true }
                     it.key == Key.Z && !current.video -> { playing = false; zoomRequest++; true }
@@ -118,7 +118,9 @@ fun Lightbox(app: Gallery, viewer: Viewer, active: Boolean) {
                         if (app.platform.desktop) {
                             Preview(app, media, interactive = false, {}, {})
                         }
-                        app.platform.Video(media, Modifier.fillMaxSize())
+                        app.platform.Video(media, Modifier.fillMaxSize()) {
+                            app.launch(ExternalAction.Open, listOf(media))
+                        }
                     }
                 } else {
                     val interactive = i == pager.settledPage && i == pager.currentPage && !media.video

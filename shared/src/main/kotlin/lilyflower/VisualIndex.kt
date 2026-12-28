@@ -40,8 +40,10 @@ internal object Native {
     }
     external fun tokens(text: String): LongArray
     external fun release(path: String)
-    external fun reconcile(path: String, keys: String): IntArray
-    external fun save(path: String, key: String, input: FloatArray, pixels: IntArray): Int
+    fun reconcile(path: String, keys: String) = reconcile(path, keys, LongArray(0))
+    external fun reconcile(path: String, keys: String, stamps: LongArray): IntArray
+    fun save(path: String, key: String, input: FloatArray, pixels: IntArray) = save(path, key, input, pixels, 0)
+    external fun save(path: String, key: String, input: FloatArray, pixels: IntArray, stamp: Long): Int
     external fun scores(path: String, keys: String, input: FloatArray): FloatArray
 }
 
@@ -248,7 +250,7 @@ class VisualIndex @JvmOverloads constructor(
     }
 
     private suspend fun updateIndex(items: List<Media>, update: (Progress) -> Unit) {
-        val colors = Native.reconcile(path, items.keys())
+        val colors = Native.reconcile(path, items.keys(), LongArray(items.size) { items[it].indexStamp })
         palette.clear()
         for ((i, mask) in colors.withIndex()) {
             if (mask >= 0) palette[items[i].revision] = mask
@@ -288,7 +290,7 @@ class VisualIndex @JvmOverloads constructor(
                 } else {
                     val vector = encoder.image(pixels)
                     currentCoroutineContext().ensureActive()
-                    palette[media.revision] = Native.save(path, media.revision, vector, pixels)
+                    palette[media.revision] = Native.save(path, media.revision, vector, pixels, media.indexStamp)
                     ready++
                 }
                 if (System.nanoTime() - last >= TimeUnit.MILLISECONDS.toNanos(750)) notifyProgress()

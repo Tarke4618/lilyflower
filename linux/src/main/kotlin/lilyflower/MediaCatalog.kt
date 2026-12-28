@@ -25,7 +25,11 @@ internal data class FileInfo(
     val mime: String, val orientation: Int,
 )
 
-internal data class LinuxFileId(val key: Any?, val created: Long, val modified: Long)
+internal data class LinuxFileId(val key: Any?, val created: Long, val modified: Long) : FileIdentity {
+    // A same-filesystem rename keeps all three fields, including nanoseconds.
+    override val indexStamp: Long get() = if (key == null) 0 else
+        (created * 31 + modified) * 31 + key.hashCode()
+}
 
 internal fun BasicFileAttributes.identity() = LinuxFileId(
     fileKey(), creationTime().to(TimeUnit.NANOSECONDS), lastModifiedTime().to(TimeUnit.NANOSECONDS),

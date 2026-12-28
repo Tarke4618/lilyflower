@@ -3,8 +3,8 @@ mod tokens;
 
 use index::{Index, Result, DIM};
 use jni::{
-    objects::{JFloatArray, JIntArray, JObject, JString},
-    sys::{jfloatArray, jint, jintArray, jlongArray},
+    objects::{JFloatArray, JIntArray, JLongArray, JObject, JString},
+    sys::{jfloatArray, jint, jintArray, jlong, jlongArray},
     JNIEnv,
 };
 use std::sync::Mutex;
@@ -113,10 +113,17 @@ pub extern "system" fn Java_lilyflower_Native_reconcile(
     _: JObject,
     path: JString,
     keys: JString,
+    stamps: JLongArray,
 ) -> jintArray {
     bridge(env, |env| {
         let keys = String::from(env.get_string(&keys)?);
-        let colors = with_index(env.get_string(&path)?.into(), |db| db.reconcile(&keys))?;
+        let mut ids = vec![0; env.get_array_length(&stamps)? as usize];
+        if !ids.is_empty() {
+            env.get_long_array_region(&stamps, 0, &mut ids)?;
+        }
+        let colors = with_index(env.get_string(&path)?.into(), |db| {
+            db.reconcile(&keys, &ids)
+        })?;
         let result = env.new_int_array(colors.len() as i32)?;
         env.set_int_array_region(&result, 0, &colors)?;
         Ok(result.into_raw())
@@ -131,6 +138,7 @@ pub extern "system" fn Java_lilyflower_Native_save(
     key: JString,
     input: JFloatArray,
     pixels: JIntArray,
+    stamp: jlong,
 ) -> jint {
     bridge(env, |env| {
         let key = String::from(env.get_string(&key)?);
@@ -139,7 +147,7 @@ pub extern "system" fn Java_lilyflower_Native_save(
         env.get_int_array_region(&pixels, 0, &mut rgb)?;
         let colors = index::palette(&rgb);
         with_index(env.get_string(&path)?.into(), |db| {
-            db.save(&key, colors, features)
+            db.save(&key, colors, features, stamp)
         })?;
         Ok(colors)
     })

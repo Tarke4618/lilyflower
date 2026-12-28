@@ -422,4 +422,70 @@ class FileActionsTest {
         assertEquals(setOf(files.single().uri), app.selected)
         assertTrue(file.exists())
     }
+
+    @Test fun reviewOnlyRemovesConfirmedItemsAndUndoKeepsFavorites() = library { platform, _ ->
+        val app = Gallery(platform, Access.Sample, Preferences(platform))
+        app.load()
+        val files = app.items.orEmpty()
+        val kept = files.take(2)
+        val favorite = kept.first().uri
+        app.toggleFavorites(setOf(favorite))
+        app.selectAll(files)
+        app.show(Panel.Delete, files)
+        app.back {}
+        assertEquals(files.size, app.selected.size)
+        app.show(Panel.Delete, files)
+        app.runChange(FileAction.Delete, files.drop(2))
+        assertEquals(kept, app.items)
+        assertFalse(app.selecting)
+        assertEquals(setOf(favorite), app.favorites)
+        val undo = assertNotNull(app.notice?.undo)
+        assertEquals(files.drop(2), undo.files)
+        app.runChange(undo.action, undo.files)
+        assertEquals(files, app.items)
+    }
+
+    @Test fun sharingChecksTheEntireSelectionBeforeOpeningAnotherApp() = library { base, root ->
+        var sent = emptyList<Media>()
+        val platform = object : Platform by base {
+            override val actions = object : MediaActions by base.actions {
+                override fun launch(action: ExternalAction, files: List<Media>): Boolean {
+                    assertEquals(ExternalAction.Email, action)
+                    sent = files
+                    return true
+                }
+            }
+        }
+        val file = base.sampleFile("photo_124.jpg").copyTo(File(root, "boat.jpg"))
+        base.sampleFile("flower.mp4").copyTo(File(root, "clip.mp4"))
+        val app = Gallery(platform, Access.Full, Preferences(platform))
+        app.load()
+        val files = app.items.orEmpty()
+        app.selectAll(files)
+        app.share(files)
+        assertEquals(Panel.Share, app.panel)
+        app.launch(ExternalAction.Email)
+        val cancelled = assertNotNull(app.outgoing)
+        app.back {}
+        app.dispatch(cancelled)
+        assertTrue(sent.isEmpty())
+        assertEquals(2, app.selected.size)
+        app.launch(ExternalAction.Email, files)
+        val request = assertNotNull(app.outgoing)
+        val replacement = File(root, "new.part").toPath()
+        Files.copy(file.toPath(), replacement, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
+        Files.move(replacement, file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        app.dispatch(request)
+        assertTrue(sent.isEmpty())
+        assertFalse(app.busy)
+        assertContains(app.notice?.text.orEmpty(), "changed")
+        app.load()
+        assertEquals(1, app.selected.size)
+        val clip = app.items.orEmpty().filter { it.uri in app.selected }
+        assertTrue(clip.single().video)
+        app.launch(ExternalAction.Email, clip)
+        app.dispatch(assertNotNull(app.outgoing))
+        assertEquals(clip, sent)
+        assertTrue(app.selected.isEmpty())
+    }
 }

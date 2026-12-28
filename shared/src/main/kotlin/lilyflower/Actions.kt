@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -80,16 +81,27 @@ private fun Summary(app: Gallery) {
     val files = app.targets
     val first = files.firstOrNull() ?: return
     val total = remember(files) { files.sumOf { it.bytes } }
+    val title = remember(files) {
+        if (files.size == 1) first.name else {
+            val videos = files.count { it.video }
+            val photos = files.size - videos
+            listOfNotNull(
+                if (photos == 0) null else if (photos == 1) "1 photo" else "$photos photos",
+                if (videos == 0) null else if (videos == 1) "1 video" else "$videos videos",
+            ).joinToString(" · ")
+        }
+    }
     Row(Modifier.fillMaxWidth().background(ink.surfaceContainer, RoundedCornerShape(16.dp)).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, first, 224) }
         Column(Modifier.weight(1f)) {
-            Text(if (files.size == 1) first.name else files.countLabel(), style = type.titleSmall,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val location = when {
-                app.sample -> "Sample gallery"
-                files.size == 1 -> first.album
-                else -> "Selected"
+            Text(title, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val location = remember(files) {
+                when {
+                    app.sample -> "Sample gallery"
+                    files.all { it.folder == first.folder } -> first.album
+                    else -> "Multiple albums"
+                }
             }
             Text("$location  ·  ${fileSize(total)}", style = type.bodySmall, color = ink.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -192,6 +204,51 @@ internal fun ConfirmRow(app: Gallery, text: String, enabled: Boolean = true, acc
 }
 
 @Composable
+private fun ReviewDeletion(
+    app: Gallery, included: List<Media>, excluded: Set<String>, exclude: (Set<String>) -> Unit,
+) {
+    val files = app.targets
+    val favorites = app.favorites
+    val hasFavorites = remember(included, favorites) { included.any { it.uri in favorites } }
+    val total = remember(included) { included.sumOf { it.bytes } }
+    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("${included.size} of ${files.size} selected", style = type.titleSmall)
+            if (total > 0) Text(fileSize(total), style = type.bodySmall, color = ink.onSurfaceVariant)
+        }
+        if (hasFavorites) {
+            TextButton({ exclude(excluded + included.mapNotNull { it.uri.takeIf(favorites::contains) }) }) {
+                Text("Keep favorites")
+            }
+        } else if (excluded.isNotEmpty()) {
+            TextButton({ exclude(emptySet()) }) { Text("Select all") }
+        }
+    }
+    LazyColumn(Modifier.fillMaxWidth().padding(vertical = 10.dp)
+        .heightIn(max = 230.dp).clip(RoundedCornerShape(16.dp)).background(ink.surfaceContainer)) {
+        items(files, key = { it.uri }) { file ->
+            val checked = file.uri !in excluded
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .toggleable(checked, role = Role.Checkbox) {
+                    exclude(if (it) excluded - file.uri else excluded + file.uri)
+                }.padding(10.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, file, 224) }
+                Column(Modifier.weight(1f)) {
+                    Text(file.name, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${file.album} · ${fileSize(file.bytes)}", color = ink.onSurfaceVariant,
+                        style = type.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (file.uri in favorites) {
+                    Box(Modifier.semantics { contentDescription = "Favorite" }) { FilledHeart(17.dp, ink.primary) }
+                }
+                Checkbox(checked, onCheckedChange = null)
+            }
+        }
+    }
+}
+
+@Composable
 internal fun DeletePanel(app: Gallery) {
     val trash = app.platform.actions.trash
     val verb = when {
@@ -200,7 +257,14 @@ internal fun DeletePanel(app: Gallery) {
         else -> "Delete permanently"
     }
     PanelTitle("$verb?", app)
-    Summary(app)
+    // Keep the proposed batch separate so Cancel preserves the grid selection.
+    val targets = app.targets
+    var excluded by remember(targets) { mutableStateOf(emptySet<String>()) }
+    val files = remember(targets, excluded) {
+        if (excluded.isEmpty()) targets else targets.filterNot { it.uri in excluded }
+    }
+    if (targets.size > 1) ReviewDeletion(app, files, excluded) { excluded = it }
+    else Summary(app)
     Text(when {
         app.sample -> "Only the sample gallery changes. Restore removed samples in Settings."
         trash && app.platform.desktop -> "The selected files will leave this folder. Restore them from your desktop’s Trash."
@@ -208,7 +272,7 @@ internal fun DeletePanel(app: Gallery) {
         app.platform.actions.deleteNeedsFolder -> "This permanently deletes the selected files. It can’t be undone. If Android asks, allow temporary access to each containing folder."
         else -> "These files will be permanently deleted from this device. This can’t be undone."
     }, style = type.bodyMedium, color = ink.onSurfaceVariant)
-    ConfirmRow(app, verb) { app.submit(FileTask(FileAction.Delete, app.targets)) }
+    ConfirmRow(app, verb, files.isNotEmpty()) { app.submit(FileTask(FileAction.Delete, files)) }
 }
 
 @Composable
@@ -304,8 +368,11 @@ internal fun DestinationPanel(app: Gallery, move: Boolean) {
                     it.title.contains(term, ignoreCase = true) || it.folder.contains(term, ignoreCase = true)
                 }
             }
-            if (matches.isEmpty()) Text("No matching albums", color = ink.onSurfaceVariant, style = type.bodyMedium)
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+            // Keep the search field still while the number of results changes.
+            LazyColumn(Modifier.fillMaxWidth().heightIn(min = if (list.size > 5) 320.dp else 0.dp, max = 320.dp)) {
+                if (matches.isEmpty()) item {
+                    Text("No matching albums", color = ink.onSurfaceVariant, style = type.bodyMedium)
+                }
                 items(matches, key = { it.folder }) { album ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                         .clickable { submit(album.folder) }.padding(vertical = 8.dp),
@@ -322,6 +389,23 @@ internal fun DestinationPanel(app: Gallery, move: Boolean) {
             }
         }
     }
+}
+
+@Composable
+internal fun CheckingFiles(app: Gallery) {
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(300); show = true }
+    if (!show) {
+        Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) {})
+        return
+    }
+    val cancel = { app.back {} }
+    AlertDialog(
+        onDismissRequest = cancel,
+        title = { Text("Checking file access…") },
+        text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+        confirmButton = { TextButton(cancel) { Text("Cancel") } },
+    )
 }
 
 @Composable
