@@ -53,6 +53,9 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     val messages = SnackbarHostState()
     var items by mutableStateOf<List<Media>?>(null, referentialEqualityPolicy())
         private set
+    internal var parents by mutableStateOf(emptyMap<String, String>())
+        private set
+    internal fun albumLabel(file: Media) = parents[file.folder]?.let(file::folderHint) ?: file.album
     var loading by mutableStateOf(false)
         private set
     var readError by mutableStateOf(false)
@@ -408,13 +411,15 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                     .sortedWith { a, b -> b.time.compareTo(a.time) }
                 // There is no previous selection, viewer or cached preview to
                 // validate on first open. Avoid a second map of every URI.
-                if (previous == snapshot) null else snapshot to previous?.let { snapshot.associateBy(Media::uri) }
+                if (previous == snapshot) null else Triple(
+                    snapshot, previous?.let { snapshot.associateBy(Media::uri) }, albumParents(snapshot),
+                )
             }
             // A scan begun before a file operation cannot resolve its result.
             if (task != null || refresh != started) return
             stamp = current
             if (update != null) {
-                val (snapshot, available) = update
+                val (snapshot, available, labels) = update
                 if (available != null) {
                     // A newly scanned file can occupy an old URI. Do not carry
                     // a selection, viewer or confirmation over to a replacement.
@@ -432,6 +437,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 }
                 if (state.album != null && snapshot.none { it.folder == state.album }) visit(Browser(Section.Albums))
                 indexed = null
+                parents = labels
                 items = snapshot
             }
             reportSaved(update?.second)
@@ -443,6 +449,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             selected = emptySet()
             panel = null
             items = null
+            parents = emptyMap()
             stamp = null
             indexed = null
             readError = true

@@ -96,10 +96,10 @@ private fun Summary(app: Gallery) {
         Box(Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, first, 224) }
         Column(Modifier.weight(1f)) {
             Text(title, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val location = remember(files) {
+            val location = remember(files, app.parents) {
                 when {
                     app.sample -> "Sample gallery"
-                    files.all { it.folder == first.folder } -> first.album
+                    files.all { it.folder == first.folder } -> app.albumLabel(first)
                     else -> "Multiple albums"
                 }
             }
@@ -131,7 +131,7 @@ internal fun MoreActions(app: Gallery) {
     HorizontalDivider(color = ink.outlineVariant, modifier = Modifier.padding(vertical = 4.dp))
     if (single != null) {
         if (app.state.searching || app.state.album != single.folder) {
-            Setting(Lucide.Layers, "Show in album", single.album) { app.showInAlbum(single) }
+            Setting(Lucide.Layers, "Show in album", app.albumLabel(single)) { app.showInAlbum(single) }
         }
         Setting(Lucide.ExternalLink, if (desktop) "Open externally" else "Open with") {
             app.launch(ExternalAction.Open)
@@ -241,8 +241,8 @@ private fun ReviewDeletion(
                 Column(Modifier.weight(1f)) {
                     Text(file.name, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val duration = if (file.video) "${runtime(file.duration)} · " else ""
-                    Text("$duration${file.album} · ${fileSize(file.bytes)}", color = ink.onSurfaceVariant,
-                        style = type.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$duration${app.albumLabel(file)} · ${fileSize(file.bytes)}", color = ink.onSurfaceVariant,
+                        style = type.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 if (file.uri in favorites) {
                     Box(Modifier.semantics { contentDescription = "Favorite" }) { FilledHeart(17.dp, ink.primary) }
@@ -385,8 +385,9 @@ internal fun DestinationPanel(app: Gallery, move: Boolean) {
                         Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, album.cover, 224) }
                         Column(Modifier.weight(1f)) {
                             Text(album.title, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(album.folder, color = ink.onSurfaceVariant, style = type.bodySmall,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val parent = app.parents[album.folder]
+                            Text(album.cover.folderHint(parent), color = ink.onSurfaceVariant, style = type.bodySmall,
+                                maxLines = if (parent == null) 1 else 2, overflow = TextOverflow.Ellipsis)
                         }
                         Icon(Lucide.ChevronRight, null, Modifier.size(18.dp), ink.onSurfaceVariant)
                     }

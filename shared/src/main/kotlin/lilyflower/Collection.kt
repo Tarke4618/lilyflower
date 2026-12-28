@@ -133,7 +133,8 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean, wide: Bool
                     else -> {
                         val width = with(LocalDensity.current) { maxWidth.toPx() / columns }
                         val target = width * if (expanded || folders) 1f else 1.4f
-                        val edge = ((target.toInt() + 63) / 64 * 64).coerceIn(224, if (expanded) 896 else 512)
+                        val edge = if (target > 256f && target <= INDEX_EDGE) INDEX_EDGE
+                            else ((target.toInt() + 63) / 64 * 64).coerceIn(224, if (expanded) 896 else 512)
                         MediaGrid(app, listing, grid, folders, expanded, columns, space, wide, edge)
                         app.platform.Scrollbar(grid, Modifier.fillMaxHeight().align(Alignment.CenterEnd)
                             .padding(end = if (wide) 6.dp else 1.dp, top = 6.dp, bottom = 6.dp))
@@ -256,8 +257,14 @@ private fun Header(app: Gallery, wide: Boolean, space: Dp, canSelect: Boolean, e
                 Blossom(31.dp)
                 Spacer(Modifier.width(8.dp))
             }
-            Text(title, style = if (wide) type.headlineLarge else type.headlineMedium,
-                modifier = Modifier.weight(1f).padding(end = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(title, style = if (wide) type.headlineLarge else type.headlineMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                album?.let(app.parents::get)?.let { parent ->
+                    Text(parent, style = type.bodySmall, color = ink.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
             if (wide) {
                 Box(Modifier.widthIn(max = 480.dp).weight(1.45f)) { SearchButton(app, wide = true) }
                 Spacer(Modifier.width(8.dp))
@@ -409,6 +416,10 @@ private fun AlbumCover(app: Gallery, album: Album, edge: Int) {
             Text(album.title, Modifier.weight(1f), style = type.titleMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(itemCount(album.count), style = type.bodySmall, color = ink.onSurfaceVariant)
+        }
+        app.parents[album.folder]?.let { parent ->
+            Text(parent, Modifier.padding(horizontal = 3.dp), style = type.bodySmall, color = ink.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

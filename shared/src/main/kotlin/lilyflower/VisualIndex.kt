@@ -271,13 +271,14 @@ class VisualIndex @JvmOverloads constructor(
             // without queuing an entire library of bitmaps.
             items.indices.asFlow().filter { colors[it] < 0 }.map { i ->
                 val media = items[i]
-                media to (thumbnails?.peek(media) ?: try {
-                    platform.decode(media, 336, full = false)
+                media to try {
+                    if (thumbnails != null) thumbnails.forIndex(media)
+                    else platform.decode(media, INDEX_EDGE, full = false)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     null
-                })
+                }
             }.buffer(0).collect { (media, source) ->
                 currentCoroutineContext().ensureActive()
                 val pixels = try {

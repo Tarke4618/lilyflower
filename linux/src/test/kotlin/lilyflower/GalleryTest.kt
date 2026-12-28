@@ -24,6 +24,21 @@ class GalleryTest {
         assertEquals(listOf("Camera", "Vacation"), albums(files).map(Album::title))
     }
 
+    @Test fun sameNamedAlbumsKeepTheFirstDistinctParentInThePickerAndReview() {
+        val old = pic.copy(folder = "/home/alex/Pictures/2024/Trips/Camera")
+        val recent = pic.copy(folder = "/home/alex/Pictures/2025/Trips/Camera")
+        val single = clip.copy(folder = "/home/alex/Pictures/Clips/Vacation")
+        val labels = albumParents(listOf(old, recent, single, old.copy(name = "another.jpg")))
+        assertEquals(mapOf(old.folder to "2024/Trips", recent.folder to "2025/Trips"), labels)
+        assertEquals("2024/Trips/Camera", old.folderHint(labels[old.folder]))
+        assertEquals("…/Clips/Vacation", single.folderHint(null))
+        val dcim = pic.copy(folder = "DCIM/Camera/")
+        val pictures = pic.copy(folder = "Pictures/Camera/")
+        assertEquals(mapOf(dcim.folder to "DCIM", pictures.folder to "Pictures"), albumParents(listOf(dcim, pictures)))
+        assertEquals(dcim.folder, dcim.folderHint(null))
+        assertTrue(albumParents(listOf(pic, pic, clip)).isEmpty())
+    }
+
     @Test fun combinesVisualRankingWithExactFilters() {
         val global = Browser(searching = true, query = "on the water")
         val ranked = results(files, global, Order.Recent, emptySet(), scores = { floatArrayOf(.31f, .16f) })

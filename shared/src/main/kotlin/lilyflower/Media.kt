@@ -172,6 +172,9 @@ fun Platform.sampleItem(id: Int, album: String = "Sample", position: Int = 0): M
 
 fun Platform.samples(): List<Media> = samples.mapIndexed { i, (id, album) -> sampleItem(id, album, i) }
 
+// A 3:2 image at this size supplies a 224 px square crop to TinyCLIP.
+internal const val INDEX_EDGE = 336
+
 /** Decodes are bounded independently from the one-at-a-time ML worker. */
 class Thumbnails(private val platform: Platform) {
     private val workers = Dispatchers.IO.limitedParallelism(3)
@@ -207,11 +210,22 @@ class Thumbnails(private val platform: Platform) {
     @Synchronized fun peek(item: Media, edge: Int = 224): ImageBitmap? =
         cache[item.uri]?.takeIf { it.item == item && it.edge >= edge }?.image
 
-    suspend fun load(item: Media, full: Boolean = false, edge: Int = if (full) 2880 else 384): ImageBitmap? {
+    private fun stripe(item: Media) = pending[item.uri.hashCode() and pending.lastIndex]
+
+    /** Called on the indexer's IO worker. Reuse the grid's work only at the
+     * model's decode size: a different crop or resampling changes the scores.
+     * Index-only reads never evict visible photos from the grid cache. */
+    internal suspend fun forIndex(item: Media): ImageBitmap? = stripe(item).withLock {
+        synchronized(this@Thumbnails) {
+            cache[item.uri]?.takeIf { it.item == item && it.edge == INDEX_EDGE }?.image
+        } ?: decode(item, INDEX_EDGE, false)
+    }
+
+    suspend fun load(item: Media, full: Boolean = false, edge: Int = if (full) 2880 else INDEX_EDGE): ImageBitmap? {
         if (full) return withContext(workers) { decode(item, edge, true) }
         peek(item, edge)?.let { return it }
         return withContext(workers) {
-            pending[item.uri.hashCode() and pending.lastIndex].withLock {
+            stripe(item).withLock {
                 peek(item, edge)?.let { return@withLock it }
                 val token = synchronized(this@Thumbnails) { generation }
                 val image = decode(item, edge, false) ?: return@withLock null

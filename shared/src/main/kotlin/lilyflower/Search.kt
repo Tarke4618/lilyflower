@@ -102,6 +102,33 @@ data class Album(val title: String, val folder: String, val covers: List<Media>,
     val cover get() = covers.first()
 }
 
+/** Two "Camera" folders need a visible distinction before a move or deletion.
+ * Remove only whole directories common to the group, keeping the first part
+ * that differs even when the immediate parent names also match. */
+internal fun albumParents(files: List<Media>): Map<String, String> {
+    val folders = HashMap<String, String>()
+    for (file in files) folders.putIfAbsent(file.folder, file.album)
+    val parents = mutableMapOf<String, String>()
+    for (group in folders.keys.groupBy { folders.getValue(it).lowercase() }.values) {
+        if (group.size == 1) continue
+        val paths = group.map { it.trimEnd('/').substringBeforeLast('/', "") }
+        val common = paths.reduce { a, b -> a.commonPrefixWith(b) }.substringBeforeLast('/', "")
+        for ((i, folder) in group.withIndex()) {
+            parents[folder] = paths[i].removePrefix("$common/").ifEmpty { "/" }
+        }
+    }
+    return parents
+}
+
+/** In a narrow picker the end of an absolute path identifies the destination. */
+internal fun Media.folderHint(parent: String?): String {
+    if (parent != null) return "${parent.trimEnd('/')}/$album"
+    val path = folder.trimEnd('/')
+    if (!path.startsWith('/')) return folder
+    val parentStart = path.lastIndexOf('/', path.lastIndexOf('/') - 1)
+    return if (parentStart > 0) "…${path.substring(parentStart)}" else folder
+}
+
 /** Keep at most three previews per album, regardless of library size. */
 fun albums(items: List<Media>): List<Album> {
     class Folder {

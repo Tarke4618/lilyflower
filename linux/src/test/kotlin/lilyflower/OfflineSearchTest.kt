@@ -145,7 +145,7 @@ class OfflineSearchTest {
             }
             val app = Gallery(platform, Access.Full, Preferences(platform))
             app.load()
-            app.thumbnails.load(dog, edge = 384)
+            app.thumbnails.load(dog, edge = INDEX_EDGE)
             app.syncIndex()
             assertEquals(Progress(1, 2, 1), app.progress)
             broken = false
@@ -175,6 +175,38 @@ class OfflineSearchTest {
             assertEquals(3, decodes)
         } finally {
             tmp.deleteRecursively()
+        }
+    }
+
+    @Test fun copiesScoreIdenticallyRegardlessOfTheVisibleGridSize() = runBlocking {
+        val dir = Files.createTempDirectory("lilyflower-grid-size").toFile()
+        try {
+            val desktop = LinuxPlatform(dir, File(dir, ".settings"))
+            val decodes = mutableListOf<Int>()
+            val platform = object : Platform by desktop {
+                override fun decode(item: Media, edge: Int, full: Boolean) =
+                    desktop.decode(item, edge, full).also { decodes.add(edge) }
+            }
+            repeat(4) { desktop.sampleFile("photo_124.jpg").copyTo(File(dir, "copy-$it.jpg")) }
+            val photos = platform.scan()
+            val thumbnails = Thumbnails(platform)
+            val small = thumbnails.load(photos[0], edge = 224)
+            thumbnails.load(photos[1], edge = INDEX_EDGE)
+            val large = thumbnails.load(photos[2], edge = 512)
+            decodes.clear()
+            val index = VisualIndex(platform, false, thumbnails)
+            index.index(photos) {}
+            assertEquals(listOf(INDEX_EDGE, INDEX_EDGE, INDEX_EDGE), decodes)
+            assertSame(small, thumbnails.peek(photos[0]))
+            assertSame(large, thumbnails.peek(photos[2]))
+            assertNull(thumbnails.peek(photos[3]))
+            val scores = index.scores(photos, index.text("a boat on the water"))
+            index.releaseText()
+            assertTrue(scores.first() > .19f)
+            assertEquals(1, scores.distinct().size)
+            assertEquals(1, photos.map(index::colors).distinct().size)
+        } finally {
+            dir.deleteRecursively()
         }
     }
 
