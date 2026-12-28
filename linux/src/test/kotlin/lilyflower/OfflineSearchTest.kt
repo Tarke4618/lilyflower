@@ -63,6 +63,28 @@ class OfflineSearchTest {
         Unit
     }
 
+    @Test fun videoViewerUpgradesTheTileAndReusesTheLargerFrameWithoutUpscaling() = runBlocking {
+        val tmp = Files.createTempDirectory("lilyflower-frames").toFile()
+        try {
+            val platform = LinuxPlatform(data = tmp)
+            val video = platform.sampleItem(0)
+            val cache = Thumbnails(platform)
+            val tile = assertNotNull(cache.load(video, edge = 224))
+            assertEquals(224 to 126, tile.width to tile.height)
+            val viewer = assertNotNull(cache.load(video, edge = 896))
+            assertEquals(896 to 504, viewer.width to viewer.height)
+            assertSame(viewer, cache.load(video, edge = 224))
+            val model = assertNotNull(cache.forIndex(video))
+            assertEquals(336 to 189, model.width to model.height)
+            assertSame(viewer, cache.peek(video, 896))
+            val native = assertNotNull(platform.decode(video, 1920, full = true))
+            assertEquals(960 to 540, native.width to native.height)
+        } finally {
+            tmp.deleteRecursively()
+        }
+        Unit
+    }
+
     @Test fun anUnreadableImageDoesNotBlockIndexingOrFilenameSearch() = runBlocking {
         val tmp = Files.createTempDirectory("lilyflower-unreadable").toFile()
         try {

@@ -16,6 +16,7 @@ import java.time.Instant
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
+import javax.imageio.stream.MemoryCacheImageInputStream
 import kotlin.math.roundToInt
 
 /** Directory discovery is independent of video codec support. Missing FFmpeg
@@ -128,12 +129,15 @@ internal class FileMedia {
             if (source != null) return scale(source, edge, media.orientation)
         }
         val seek = if (media.video) arrayOf("-ss", (minOf(media.duration / 4000.0, 3.0)).toString()) else emptyArray()
+        // The thumbnail only travels down a local pipe. Avoid compressing it
+        // and writing an ImageIO disk cache. Keep larger exports streaming.
+        val preview = edge <= 1024
         return ffmpeg(
             "ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-threads", "1",
             *seek, "-i", file.absolutePath, "-frames:v", "1", "-vf",
-            "scale=$edge:$edge:force_original_aspect_ratio=decrease",
-            "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "-",
-        ) { ImageIO.read(it) }
+            "scale='min(iw,$edge)':'min(ih,$edge)':force_original_aspect_ratio=decrease",
+            "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "-compression_level", if (preview) "0" else "6", "-",
+        ) { if (preview) ImageIO.read(MemoryCacheImageInputStream(it)) else ImageIO.read(it) }
     }
 
     private fun scale(image: BufferedImage, edge: Int, orientation: Int): BufferedImage {

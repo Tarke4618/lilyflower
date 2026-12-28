@@ -116,7 +116,8 @@ fun Lightbox(app: Gallery, viewer: Viewer, active: Boolean) {
                 if (media.video && i == pager.settledPage) {
                     Box(Modifier.fillMaxSize()) {
                         if (app.platform.desktop) {
-                            Preview(app, media, interactive = false, {}, {})
+                            // A small album tile is useful while the larger frame loads.
+                            Preview(app, media, interactive = false, {}, {}, minPreviewEdge = 896)
                         }
                         app.platform.Video(media, Modifier.fillMaxSize()) {
                             app.launch(ExternalAction.Open, listOf(media))
@@ -146,9 +147,9 @@ fun Lightbox(app: Gallery, viewer: Viewer, active: Boolean) {
 @Composable
 private fun Preview(
     app: Gallery, item: Media, interactive: Boolean, onZoom: (Boolean) -> Unit, onTap: () -> Unit,
-    zoomRequest: Int = 0,
+    zoomRequest: Int = 0, minPreviewEdge: Int = 1,
 ) {
-    var loaded by remember(item.revision) { mutableStateOf(false) }
+    var loaded by remember(item) { mutableStateOf(false) }
     var zoom by remember(item, interactive) { mutableFloatStateOf(1f) }
     var offset by remember(item, interactive) { mutableStateOf(Offset.Zero) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
@@ -162,11 +163,12 @@ private fun Preview(
         maxOf(viewport.width, viewport.height) <= 1920 -> 1920
         else -> 2880
     }
-    var image by remember(item.revision) { mutableStateOf(app.thumbnails.peek(item, 1)) }
-    LaunchedEffect(item.revision, interactive, edge) {
+    var image by remember(item) { mutableStateOf(app.thumbnails.peek(item, 1)) }
+    LaunchedEffect(item, interactive, edge, minPreviewEdge) {
         loaded = false
         if (image == null || !interactive) {
-            image = app.thumbnails.peek(item, 1) ?: app.thumbnails.load(item)
+            image = app.thumbnails.peek(item, minPreviewEdge)
+                ?: app.thumbnails.load(item, edge = maxOf(minPreviewEdge, INDEX_EDGE)) ?: image
         }
         if (edge > 0) {
             image = app.thumbnails.load(item, full = true, edge = edge) ?: image
