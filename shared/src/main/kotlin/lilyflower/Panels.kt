@@ -134,9 +134,8 @@ private fun SettingsPanel(app: Gallery, exitSample: () -> Unit) {
             val scope = rememberCoroutineScope()
             Setting(Lucide.Trash2, "Open desktop Trash", "Restore files in your file manager") {
                 scope.launch {
-                    val opened = withContext(Dispatchers.IO) { app.platform.actions.openDesktopTrash() }
+                    app.openDesktopTrash()
                     app.panel = null
-                    if (!opened) app.notice = Notice("Open Trash in your file manager to restore files.")
                 }
             }
         }

@@ -152,23 +152,32 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         highlight = file.uri
     }
 
-    internal fun followNotice(message: Notice) {
+    internal suspend fun openDesktopTrash() {
+        val opened = withContext(Dispatchers.IO) { platform.actions.openDesktopTrash() }
+        if (!opened) notice = Notice("Open Trash in your file manager to restore files.")
+    }
+
+    internal suspend fun followNotice(message: Notice) {
         if (notice !== message || busy) return
-        notice = null
-        message.undo?.let { submit(it); return }
-        val file = message.result ?: return
-        if (file !in items.orEmpty()) return
-        if (message.preview) {
-            selected = emptySet()
-            viewer = Viewer(listOf(file), 0)
-        } else showInAlbum(file)
+        when (val action = message.action) {
+            is Notice.Undo -> submit(action.task)
+            is Notice.View -> if (action.file in items.orEmpty()) {
+                if (action.preview) {
+                    selected = emptySet()
+                    viewer = Viewer(listOf(action.file), 0)
+                } else showInAlbum(action.file)
+            }
+            Notice.OpenTrash -> openDesktopTrash()
+            null -> Unit
+        }
+        if (notice === message) notice = null
     }
 
     private fun reportSaved(available: Map<String, Media>?) {
         val output = saved ?: return
         saved = null
         val file = available?.get(output.uri)?.takeIf { it.folder == output.folder }
-        if (notice == null) notice = Notice(output.text, result = file, preview = output.preview)
+        if (notice == null) notice = Notice(output.text, file?.let { Notice.View(it, output.preview) })
     }
 
     fun refreshLibrary() {
@@ -250,11 +259,6 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
 
     fun submit(request: FileTask) {
         if (busy || request.files.first().sample != sample) return
-        if (request.action == FileAction.Delete && selected.size > request.files.size) {
-            // Files explicitly kept in the confirmation should not remain
-            // selected for the next action, even if this batch partially fails.
-            selected = request.files.mapTo(HashSet()) { it.uri }
-        }
         panel = null
         notice = null
         saved = null
@@ -304,6 +308,12 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             }
             val changed = result.changed
             val trash = !sample && platform.actions.trash
+            // Declining system consent should behave like Cancel in the review.
+            // Once a batch runs, only the attempted files are eligible for retry.
+            if (changed.isEmpty() && result.cancelled) return
+            if (action == FileAction.Delete && selected.size > files.size) {
+                selected = files.mapTo(HashSet(files.size)) { it.uri }
+            }
             if (changed.isNotEmpty()) {
                 selected = selected - changed.keys
                 if (action == FileAction.Rename || action == FileAction.Move ||
@@ -327,12 +337,15 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                     viewer = null
                 }
             }
-            val undo = if (action == FileAction.Delete && changed.isNotEmpty() &&
-                (sample || platform.actions.canRestore)
-            ) FileTask(FileAction.Restore, files.filter { it.uri in changed }) else null
+            val recovery = when {
+                action != FileAction.Delete || changed.isEmpty() -> null
+                sample || platform.actions.canRestore ->
+                    Notice.Undo(FileTask(FileAction.Restore, files.filter { it.uri in changed }))
+                platform.desktop && trash -> Notice.OpenTrash
+                else -> null
+            }
             val count = files.countLabel()
             val message = when {
-                changed.isEmpty() && result.cancelled -> return
                 changed.isEmpty() && result.error != null -> result.error
                 changed.isEmpty() && action == FileAction.Delete && platform.desktop ->
                     "Couldn’t move to Trash. Check that the files and desktop trash service are available."
@@ -352,7 +365,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             if (output != null && action != FileAction.Restore) {
                 val folder = if (action == FileAction.Rename) files.first().folder else request.target
                 saved = Saved(message, output, folder, action == FileAction.Edit)
-            } else notice = Notice(message, undo)
+            } else notice = Notice(message, recovery)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -413,7 +426,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                     if (viewer?.items?.any { available[it.uri] != it } == true) viewer = null
                     if (targets.any { available[it.uri] != it }) panel = null
                     highlight?.let { if (it !in available) highlight = null }
-                    notice?.result?.let { if (available[it.uri] != it) notice = null }
+                    (notice?.action as? Notice.View)?.file?.let { if (available[it.uri] != it) notice = null }
                     thumbnails.retain(available)
                 }
                 if (state.album != null && snapshot.none { it.folder == state.album }) visit(Browser(Section.Albums))
@@ -479,8 +492,8 @@ fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamp
     LaunchedEffect(app, app.notice) {
         val message = app.notice ?: return@LaunchedEffect
         val answer = app.messages.showSnackbar(
-            message.text, actionLabel = message.actionLabel,
-            duration = if (message.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short,
+            message.text, actionLabel = message.action?.label,
+            duration = if (message.action != null) SnackbarDuration.Long else SnackbarDuration.Short,
         )
         if (answer == SnackbarResult.ActionPerformed) app.followNotice(message)
         else if (app.notice === message) app.notice = null

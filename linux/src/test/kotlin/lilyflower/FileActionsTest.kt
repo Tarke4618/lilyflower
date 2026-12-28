@@ -87,7 +87,7 @@ class FileActionsTest {
         assertFalse(keep.exists())
         assertTrue(File(out, keep.name).exists())
         assertContains(app.notice?.text.orEmpty(), "1 of 2")
-        assertNull(app.notice?.actionLabel)
+        assertNull(app.notice?.action)
     }
 
     @Test fun viewAlbumUsesActualSavedNameAndOnlyLinksToVisibleFiles() = library { platform, root ->
@@ -99,25 +99,25 @@ class FileActionsTest {
         val first = app.items.orEmpty().single { it.folder == root.path }
         app.runChange(FileAction.Copy, listOf(first), album.path)
         val copied = assertNotNull(app.notice)
-        assertEquals("View album", copied.actionLabel)
-        assertEquals("boat (1).jpg", copied.result?.name)
+        assertEquals("View album", copied.action?.label)
+        assertEquals("boat (1).jpg", assertIs<Notice.View>(copied.action).file.name)
         app.followNotice(copied)
         assertEquals(Browser(Section.Albums, album.path), app.state)
         assertEquals(File(album, "boat (1).jpg").toURI().toASCIIString(), app.highlight)
         assertNull(app.notice)
         app.runChange(FileAction.Move, listOf(first), album.path)
         val moved = assertNotNull(app.notice)
-        val item = assertNotNull(moved.result)
+        val item = assertIs<Notice.View>(moved.action).file
         assertEquals("boat (2).jpg", item.name)
         app.runChange(FileAction.Rename, listOf(item), "Boat at sea.jpg")
         app.followNotice(moved)
-        val rename = assertNotNull(app.notice)
-        assertEquals("Boat at sea.jpg", rename.result?.name)
+        val renamed = assertIs<Notice.View>(app.notice?.action).file
+        assertEquals("Boat at sea.jpg", renamed.name)
         val outside = File(root.parentFile, "Outside").apply { mkdir() }
-        app.runChange(FileAction.Copy, listOf(assertNotNull(rename.result)), outside.path)
+        app.runChange(FileAction.Copy, listOf(renamed), outside.path)
         assertTrue(File(outside, "Boat at sea.jpg").isFile)
         assertEquals("Copied 1 item", app.notice?.text)
-        assertNull(app.notice?.actionLabel)
+        assertNull(app.notice?.action)
     }
 
     @Test fun editedCopyCanBePreviewedAndOldLinksExpireOnRefresh() = library { platform, root ->
@@ -130,7 +130,7 @@ class FileActionsTest {
         app.execute(assertNotNull(app.task))
         app.load()
         val saved = assertNotNull(app.notice)
-        assertEquals("View", saved.actionLabel)
+        assertEquals("View", saved.action?.label)
         assertEquals("boat.jpg", app.viewer?.items?.single()?.name)
         app.followNotice(saved)
         assertEquals("boat-edited.jpg", app.viewer?.items?.single()?.name)
@@ -446,7 +446,7 @@ class FileActionsTest {
         demo.runChange(FileAction.Delete, listOf(pic))
         assertEquals(15, demo.items?.size)
         assertEquals(files[1], demo.viewer?.items?.first())
-        val undo = assertNotNull(demo.notice?.undo)
+        val undo = assertIs<Notice.Undo>(demo.notice?.action).task
         val again = Gallery(platform, Access.Sample, Preferences(platform))
         again.load()
         assertEquals(15, again.items?.size)
@@ -464,6 +464,7 @@ class FileActionsTest {
 
     @Test fun cancelPreservesSelectionAndDoesNotDeleteAnything() = library { base, root ->
         val file = base.sampleFile("photo_124.jpg").copyTo(File(root, "Boat.jpg"))
+        val kept = base.sampleFile("photo_106.jpg").copyTo(File(root, "Flowers.jpg"))
         val platform = object : Platform by base {
             override val actions = object : MediaActions by base.actions {
                 override suspend fun perform(task: FileTask, progress: (Int) -> Unit) = FileResult(cancelled = true)
@@ -473,10 +474,50 @@ class FileActionsTest {
         app.load()
         val files = app.items.orEmpty()
         app.selectAll(files)
-        app.runChange(FileAction.Delete, files)
+        app.toggleFavorites(setOf(kept.toURI().toASCIIString()))
+        app.runChange(FileAction.Delete, files.filterNot { it.uri in app.favorites })
         assertNull(app.notice)
-        assertEquals(setOf(files.single().uri), app.selected)
+        assertEquals(files.map { it.uri }.toSet(), app.selected)
+        assertTrue(kept.exists())
         assertTrue(file.exists())
+    }
+
+    @Test fun interruptedTrashBatchOffersRecoveryAndLeavesOnlyUnfinishedItemsSelected() = library { base, root ->
+        val trash = File(root.parentFile, "Trash").apply { mkdir() }
+        var opened = 0
+        val platform = object : Platform by base {
+            override val actions = object : MediaActions by base.actions {
+                override suspend fun perform(task: FileTask, progress: (Int) -> Unit): FileResult {
+                    assertEquals(FileAction.Delete, task.action)
+                    return task.each(progress) { file ->
+                        Files.move(File(root, file.name).toPath(), File(trash, file.name).toPath())
+                        task.stop()
+                        null
+                    }
+                }
+                override suspend fun openDesktopTrash(): Boolean {
+                    opened++
+                    return false
+                }
+            }
+        }
+        repeat(3) { base.sampleFile("photo_124.jpg").copyTo(File(root, "$it.jpg")) }
+        val app = Gallery(platform, Access.Full, Preferences(platform))
+        app.load()
+        val files = app.items.orEmpty()
+        app.selectAll(files)
+        app.toggleFavorites(setOf(files.first().uri))
+        app.runChange(FileAction.Delete, files.drop(1))
+        assertEquals(setOf(files.last().uri), app.selected)
+        assertTrue(File(root, files.first().name).exists())
+        assertEquals(files[1].name, trash.listFiles()!!.single().name)
+        val notice = assertNotNull(app.notice)
+        assertContains(notice.text, "Stopped after 1 of 2")
+        assertEquals("Open Trash", notice.action?.label)
+        app.followNotice(notice)
+        app.followNotice(notice)
+        assertEquals(1, opened)
+        assertContains(app.notice?.text.orEmpty(), "file manager")
     }
 
     @Test fun reviewOnlyRemovesConfirmedItemsAndUndoKeepsFavorites() = library { platform, _ ->
@@ -495,7 +536,7 @@ class FileActionsTest {
         assertEquals(kept, app.items)
         assertFalse(app.selecting)
         assertEquals(setOf(favorite), app.favorites)
-        val undo = assertNotNull(app.notice?.undo)
+        val undo = assertIs<Notice.Undo>(app.notice?.action).task
         assertEquals(files.drop(2), undo.files)
         app.runChange(undo.action, undo.files)
         assertEquals(files, app.items)

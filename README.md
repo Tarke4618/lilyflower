@@ -46,13 +46,13 @@ Open a photo or video for the viewer toolbar. For a batch, tap **Select** or lon
 
 ### Delete and restore
 
-**Delete** always asks for confirmation. For a batch, scroll through the previews and uncheck any items you want to keep. **Keep favorites** unchecks all favorites at once. **Cancel** returns to the original selection.
+**Delete** always asks for confirmation. For a batch, scroll through the previews and uncheck any items you want to keep. **Keep favorites** unchecks all favorites at once. **Cancel** or declining the first system request returns to the original selection. If only part of the batch succeeds, the remaining checked items stay selected.
 
 | Library | What happens |
 | --- | --- |
 | Android 11 and later | Move files to system trash. Use **Undo** or **Settings → Trash** to restore accessible items before Android removes them. |
 | Android 7–10 | **Delete permanently** cannot be undone. Android 10 may ask for temporary access to each containing folder. Choose that exact folder or cancel. |
-| Linux | Move files to desktop Trash. Restore them in the file manager, then refresh. If Trash is unavailable, Lilyflower leaves the originals in place. |
+| Linux | Move files to desktop Trash. Choose **Open Trash** in the confirmation or **Settings → Open desktop Trash**. Restore files in the file manager, then refresh. If Trash is unavailable, Lilyflower leaves the originals in place. |
 | Sample gallery | **Remove** hides examples. Use **Undo** or **Settings → Restore samples** to bring them back. |
 
 ### Linux shortcuts

@@ -46,7 +46,7 @@ def tap_bounds(bounds):
     shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
-def find(label, timeout=30, *, consent=False, album_access=None):
+def find(label, timeout=30, *, consent=False, album_access=None, decline=False):
     deadline = time.monotonic() + timeout
     seen = []
     restarted_launcher = False
@@ -64,6 +64,13 @@ def find(label, timeout=30, *, consent=False, album_access=None):
         seen = []
         close_launcher = None
         for node in nodes:
+            if decline and node.get("package") in (
+                "com.android.providers.media.module", "com.google.android.providers.media.module",
+            ) and node.get("resource-id", "").endswith(":id/button2"):
+                print("Declining emulator trash request:", node.get("text"), flush=True)
+                tap_bounds([int(v) for v in re.findall(r"\d+", node.get("bounds"))])
+                decline = False
+                break
             # Android 10 needs a temporary DocumentsUI grant for other apps'
             # files. Only approve the named disposable album and its follow-up
             # confirmation. Never grant access to a parent folder or volume.
@@ -98,7 +105,7 @@ def find(label, timeout=30, *, consent=False, album_access=None):
                 # A MediaStore confirmation includes the same filename as
                 # the gallery. Wait until we're back in the app to match it.
                 in_gallery = not (consent or album_access) or node.get("package") == PACKAGE
-                if in_gallery and (text == label or text.startswith(label + ",")):
+                if not decline and in_gallery and (text == label or text.startswith(label + ",")):
                     print(f"Found: {text}", flush=True)
                     return [int(v) for v in re.findall(r"\d+", node.get("bounds"))]
                 if text == "Close app" and node.get("package") == "android":
@@ -229,6 +236,18 @@ def check_actions(sdk, receiver):
     verify_file("Prints/Summit.jpg", "photo_1035.jpg")
     tap("Delete")
     find("3 of 3 selected")
+    if sdk >= 30:
+        # Reject Android's request after narrowing the batch. Nothing was
+        # authorized, so the original grid selection and all bytes must remain.
+        tap("IMG_0002.jpg")
+        find("2 of 3 selected")
+        tap("Move to trash")
+        find("3 selected", decline=True)
+        verify_file("Prints/Summit.jpg", "photo_1035.jpg")
+        verify_file("Prints/IMG_0002.jpg", "photo_124.jpg")
+        verify_file("Prints/IMG_0003.jpg", "photo_106.jpg")
+        tap("Delete")
+        find("3 of 3 selected")
     tap("Move to trash" if sdk >= 30 else "Delete permanently")
     if sdk >= 30:
         undo = find("Undo", consent=True)
