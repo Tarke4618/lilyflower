@@ -24,8 +24,10 @@ import java.io.File
 import java.io.OutputStream
 import java.net.URI
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal class AndroidFiles(private val activity: MainActivity, private val platform: AndroidPlatform) : MediaActions {
     private val resolver = activity.contentResolver
@@ -129,13 +131,35 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
         if (Build.VERSION.SDK_INT <= 28 && !activity.granted(WRITE_EXTERNAL_STORAGE) && !activity.approve()) {
             return FileResult(cancelled = true)
         }
-        return task.each(progress) { item ->
-            if (!item.sample) checkCurrent(item)
-            if (task.edit != null) copy(item, target, item.editName, edit = task.edit).toString()
-            else if (action == FileAction.Copy) copy(item, target, item.name).toString()
-            else if (Build.VERSION.SDK_INT < 29) legacy(task, item)
-            else updateWithConsent(task, item)
+        val paths = ArrayList<String>()
+        try {
+            return task.each(progress) { item ->
+                if (!item.sample) checkCurrent(item)
+                if (task.edit != null) copy(item, target, item.editName, paths, edit = task.edit).toString()
+                else if (action == FileAction.Copy) copy(item, target, item.name, paths).toString()
+                else if (Build.VERSION.SDK_INT < 29) legacy(task, item, paths)
+                else updateWithConsent(task, item)
+            }
+        } finally {
+            if (paths.isNotEmpty()) scanLegacy(paths)
         }
+    }
+
+    /** On Android 7–9, one scanner connection processes the paths in order.
+     * Give the scanner time to fill in size and dimensions before the UI
+     * resolves View. Otherwise its next update can invalidate the shortcut. */
+    private suspend fun scanLegacy(paths: List<String>) {
+        val last = paths.last()
+        val scanned = CompletableDeferred<Unit>()
+        try {
+            MediaScannerConnection.scanFile(activity.applicationContext, paths.toTypedArray(), null) { path, _ ->
+                if (path == last) scanned.complete(Unit)
+            }
+        } catch (_: RuntimeException) {
+            // The files and MediaStore rows were already written successfully.
+            return
+        }
+        withTimeoutOrNull(3000) { scanned.await() }
     }
 
     @RequiresApi(29)
@@ -282,7 +306,7 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
         }
     }
 
-    private fun legacy(task: FileTask, item: Media): String? {
+    private fun legacy(task: FileTask, item: Media, paths: MutableList<String>): String? {
         val source = item.uri.toUri()
         if (task.action == FileAction.Delete) {
             check(resolver.delete(source, null, null) == 1)
@@ -291,7 +315,7 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
         val rename = task.action == FileAction.Rename
         val folder = if (rename) item.folder else task.target
         require(folder.endsWith('/') && folder.dropLast(1).split('/').all(::validName))
-        val saved = copy(item, folder, if (rename) task.target else item.name, rename)
+        val saved = copy(item, folder, if (rename) task.target else item.name, paths, rename)
         // Only remove the source after the complete new row is readable.
         check(resolver.openFileDescriptor(saved, "r")?.use { it.statSize == item.bytes } == true)
         checkCurrent(item)
@@ -314,7 +338,10 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
         }
     }
 
-    private fun copy(item: Media, folder: String, name: String, rename: Boolean = false, edit: PhotoEdit? = null): Uri {
+    private fun copy(
+        item: Media, folder: String, name: String, legacyPaths: MutableList<String>,
+        rename: Boolean = false, edit: PhotoEdit? = null,
+    ): Uri {
         require(validName(name))
         val collection = if (Build.VERSION.SDK_INT >= 29) {
             if (item.video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -355,7 +382,7 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
             } else {
                 val path = checkNotNull(legacy)
                 if (edit == null && !item.sample && item.changed > 0) path.setLastModified(item.changed)
-                MediaScannerConnection.scanFile(activity, arrayOf(path.absolutePath), null, null)
+                legacyPaths.add(path.absolutePath)
             }
             // Inserts use a writable volume; the gallery scans the aggregate
             // external collection. Return the URI that will appear in that scan.

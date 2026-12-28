@@ -2,6 +2,7 @@ package lilyflower
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -500,24 +501,27 @@ fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamp
     }
     LilyTheme(platform.faces, dark) {
         Surface(Modifier.fillMaxSize(), color = if (app.viewer == null) ink.surface else androidx.compose.ui.graphics.Color.Black) {
-            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                val wide = maxWidth >= 840.dp
                 if (access == Access.None) {
                     Welcome(platform, dark, {
                         prefs.theme(if (dark) Appearance.Light else Appearance.Dark)
                     }) { sample = true }
                 } else {
                     key(app) {
-                        Collection(app, leavePreview, active)
+                        Collection(app, leavePreview, active, wide)
                         app.viewer?.let { viewer -> key(viewer) { Lightbox(app, viewer, active) } }
                         PanelHost(app, leavePreview)
                         app.task?.let { TaskProgress(app, it) }
                         app.outgoing?.let { CheckingFiles(app) }
                     }
                 }
+                val bottomBar = app.viewer != null || app.selecting || (!wide && !app.state.searching)
                 SnackbarHost(app.messages, Modifier.align(Alignment.BottomCenter)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .padding(bottom = if (app.viewer != null || app.selecting ||
-                        (!platform.desktop && !app.state.searching)) 76.dp else 0.dp))
+                    .padding(bottom = if (bottomBar) 76.dp else 0.dp)) {
+                    Snackbar(it, shape = RoundedCornerShape(16.dp))
+                }
             }
         }
     }

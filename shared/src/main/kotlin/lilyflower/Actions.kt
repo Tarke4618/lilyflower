@@ -106,6 +106,9 @@ private fun Summary(app: Gallery) {
             Text("$location  ·  ${fileSize(total)}", style = type.bodySmall, color = ink.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (files.size == 1 && first.uri in app.favorites) {
+            Box(Modifier.semantics { contentDescription = "Favorite" }) { FilledHeart(18.dp, ink.primary) }
+        }
     }
     Spacer(Modifier.height(10.dp))
 }
@@ -225,7 +228,8 @@ private fun ReviewDeletion(
         }
     }
     LazyColumn(Modifier.fillMaxWidth().padding(vertical = 10.dp)
-        .heightIn(max = 230.dp).clip(RoundedCornerShape(16.dp)).background(ink.surfaceContainer)) {
+        .heightIn(max = if (app.platform.desktop) 330.dp else 230.dp)
+        .clip(RoundedCornerShape(16.dp)).background(ink.surfaceContainer)) {
         items(files, key = { it.uri }) { file ->
             val checked = file.uri !in excluded
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -236,7 +240,8 @@ private fun ReviewDeletion(
                 Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, file, 224) }
                 Column(Modifier.weight(1f)) {
                     Text(file.name, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${file.album} · ${fileSize(file.bytes)}", color = ink.onSurfaceVariant,
+                    val duration = if (file.video) "${runtime(file.duration)} · " else ""
+                    Text("$duration${file.album} · ${fileSize(file.bytes)}", color = ink.onSurfaceVariant,
                         style = type.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (file.uri in favorites) {

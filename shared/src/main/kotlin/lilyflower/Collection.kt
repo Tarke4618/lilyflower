@@ -44,7 +44,7 @@ private val Section.icon: ImageVector get() = when (this) {
 }
 
 @Composable
-fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
+fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean, wide: Boolean) {
     val screen = app.state
     val listing = rememberListing(app, active)
     val sections = Section.entries.associateWith { rememberLazyGridState() }
@@ -105,56 +105,53 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
             app.highlight = null
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 840.dp
+    Row(Modifier.fillMaxSize()) {
         val space = if (wide) 30.dp else 16.dp
-        Row(Modifier.fillMaxSize()) {
-            if (wide) Sidebar(app, exitSample)
-            Column(Modifier.weight(1f)) {
-                when {
-                    app.selecting -> SelectionBar(app, space, listing.items, selected)
-                    screen.searching -> SearchHeader(app, listing, space)
-                    else -> Header(app, wide, space, !folders && listing.items.isNotEmpty(), exitSample)
+        if (wide) Sidebar(app, exitSample)
+        Column(Modifier.weight(1f)) {
+            when {
+                app.selecting -> SelectionBar(app, space, listing.items, selected)
+                screen.searching -> SearchHeader(app, listing, space)
+                else -> Header(app, wide, space, !folders && listing.items.isNotEmpty(), exitSample)
+            }
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val videos = screen.section == Section.Videos && !screen.searching
+                val fewMatches = screen.searching && listing.items.size in 1..2
+                val expanded = videos || fewMatches
+                val columns = when {
+                    folders -> (maxWidth / 240.dp).toInt().coerceAtLeast(2)
+                    fewMatches -> (maxWidth / 360.dp).toInt().coerceAtLeast(1)
+                    videos -> (maxWidth / (760.dp / app.prefs.columns)).toInt().coerceAtLeast(1)
+                    maxWidth >= 560.dp -> (maxWidth / (410.dp / app.prefs.columns)).toInt().coerceAtLeast(3)
+                    else -> app.prefs.columns
                 }
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val videos = screen.section == Section.Videos && !screen.searching
-                    val fewMatches = screen.searching && listing.items.size in 1..2
-                    val expanded = videos || fewMatches
-                    val columns = when {
-                        folders -> (maxWidth / 240.dp).toInt().coerceAtLeast(2)
-                        fewMatches -> (maxWidth / 360.dp).toInt().coerceAtLeast(1)
-                        videos -> (maxWidth / (760.dp / app.prefs.columns)).toInt().coerceAtLeast(1)
-                        maxWidth >= 560.dp -> (maxWidth / (410.dp / app.prefs.columns)).toInt().coerceAtLeast(3)
-                        else -> app.prefs.columns
-                    }
-                    when {
-                        app.readError -> EmptyMessage(Lucide.CircleAlert, "Couldn’t read your gallery",
-                            "Check access to this folder or the media permissions on your device.", "Try again", app::refreshLibrary)
-                        app.items == null -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp))
-                        screen.searching && screen.query.isBlank() && screen.filters == Filters() -> SearchStart(app, space)
-                        else -> {
-                            val width = with(LocalDensity.current) { maxWidth.toPx() / columns }
-                            val target = width * if (expanded || folders) 1f else 1.4f
-                            val edge = ((target.toInt() + 63) / 64 * 64).coerceIn(224, if (expanded) 896 else 512)
-                            MediaGrid(app, listing, grid, folders, expanded, columns, space, wide, edge)
-                            app.platform.Scrollbar(grid, Modifier.fillMaxHeight().align(Alignment.CenterEnd)
-                                .padding(end = if (wide) 6.dp else 1.dp, top = 6.dp, bottom = 6.dp))
-                            val showTop by remember(grid, columns) {
-                                derivedStateOf { grid.firstVisibleItemIndex > columns * 4 }
-                            }
-                            if (showTop) {
-                                FloatingActionButton(
-                                    onClick = { scope.launch { grid.scrollToItem(0) } },
-                                    modifier = Modifier.align(Alignment.BottomEnd).padding(18.dp).size(48.dp),
-                                    containerColor = ink.primary, contentColor = ink.onPrimary, shape = CircleShape,
-                                ) { Icon(Lucide.ArrowUp, "Back to top", Modifier.size(21.dp)) }
-                            }
+                when {
+                    app.readError -> EmptyMessage(Lucide.CircleAlert, "Couldn’t read your gallery",
+                        "Check access to this folder or the media permissions on your device.", "Try again", app::refreshLibrary)
+                    app.items == null -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp))
+                    screen.searching && screen.query.isBlank() && screen.filters == Filters() -> SearchStart(app, space)
+                    else -> {
+                        val width = with(LocalDensity.current) { maxWidth.toPx() / columns }
+                        val target = width * if (expanded || folders) 1f else 1.4f
+                        val edge = ((target.toInt() + 63) / 64 * 64).coerceIn(224, if (expanded) 896 else 512)
+                        MediaGrid(app, listing, grid, folders, expanded, columns, space, wide, edge)
+                        app.platform.Scrollbar(grid, Modifier.fillMaxHeight().align(Alignment.CenterEnd)
+                            .padding(end = if (wide) 6.dp else 1.dp, top = 6.dp, bottom = 6.dp))
+                        val showTop by remember(grid, columns) {
+                            derivedStateOf { grid.firstVisibleItemIndex > columns * 4 }
+                        }
+                        if (showTop) {
+                            FloatingActionButton(
+                                onClick = { scope.launch { grid.scrollToItem(0) } },
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(18.dp).size(48.dp),
+                                containerColor = ink.primary, contentColor = ink.onPrimary, shape = CircleShape,
+                            ) { Icon(Lucide.ArrowUp, "Back to top", Modifier.size(21.dp)) }
                         }
                     }
                 }
-                if (app.selecting) ActionStrip(app, selected, viewer = false)
-                else if (!wide && !screen.searching) BottomTabs(app)
             }
+            if (app.selecting) ActionStrip(app, selected, viewer = false)
+            else if (!wide && !screen.searching) BottomTabs(app)
         }
     }
 }

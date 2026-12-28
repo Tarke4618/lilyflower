@@ -9,7 +9,7 @@ The Android version name and archive version come from `lilyflowerVersion` in `g
 
 ## File action checks
 
-Use fresh disposable emulators and temporary desktop libraries. `tools/smoke_android.py` creates test files in DCIM, grants media access and exercises real copy, move, rename and deletion. It checks the files independently with ADB, including the original bytes after editing. It also checks batch review, **Keep favorites**, cancellation, the saved photo and a new album containing both a photo and video. The Android 10 test accepts only the designated test album in the system folder picker. Android 11 and later also exercise both Undo and a restore after restarting the app.
+Use fresh disposable emulators and temporary desktop libraries. `tools/smoke_android.py` creates test files in DCIM, grants media access and exercises real copy, move, rename and deletion. It checks the files independently with ADB, including the original bytes after editing. It also checks batch review, **Keep favorites**, cancellation, the saved photo and a new album containing both a photo and video. The Android 10 test accepts only the designated test album in the system folder picker. On Android 11 and later the test declines a narrowed trash request, checks the selection and original files, then exercises Undo and restoration after restarting the app.
 
 `tools/share-test/` builds a separate receiver with no storage or network permissions. It reads the URIs from the share sheet, checks for unexpected write grants and returns checksums of the received files. This APK is used only for emulator tests.
 
