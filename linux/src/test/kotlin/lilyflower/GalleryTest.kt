@@ -246,4 +246,31 @@ class GalleryTest {
         }
         Unit
     }
+
+    @Test fun renamingAndMovingClipsReusesMetadataWithoutSavingTheirNames() = runBlocking {
+        val tmp = Files.createTempDirectory("lilyflower-metadata-move").toFile()
+        try {
+            val root = File(tmp, "Gallery").apply { mkdir() }
+            val data = File(tmp, "Data")
+            val platform = LinuxPlatform(root, data)
+            val path = platform.sampleFile("flower.mp4").copyTo(File(root, "private-clip.mp4"))
+            val first = platform.scan().single()
+            assertTrue(first.duration > 0)
+            val cache = File(data, "metadata-v1.bin")
+            assertFalse(cache.readText().contains(path.name))
+            val saved = java.nio.file.attribute.FileTime.fromMillis(1_600_000_000_000L)
+            Files.setLastModifiedTime(cache.toPath(), saved)
+            val other = File(root, "Other").apply { mkdir() }
+            val renamed = File(other, "Summer.mp4")
+            assertTrue(path.renameTo(renamed))
+            Files.createLink(File(root, "link.mp4").toPath(), renamed.toPath())
+            val again = LinuxPlatform(root, data).scan()
+            assertEquals(setOf("Summer.mp4", "link.mp4"), again.map { it.name }.toSet())
+            assertTrue(again.all { it.duration == first.duration && it.dimensions == first.dimensions })
+            assertEquals(saved, Files.getLastModifiedTime(cache.toPath()))
+        } finally {
+            tmp.deleteRecursively()
+        }
+        Unit
+    }
 }

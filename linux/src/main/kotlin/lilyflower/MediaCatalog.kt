@@ -39,7 +39,10 @@ internal fun BasicFileAttributes.identity() = LinuxFileId(
  * remains authoritative for membership, access and revision on every scan. */
 internal class MediaCatalog(private val data: File, private val reader: FileMedia) {
     private val cache = File(data, "metadata-v1.bin")
-    private data class Stamp(val nanos: Long, val size: Long, val key: Int)
+    // The extension affects MIME/decoder choice. The name and parent do not:
+    // an album move should not launch ffprobe again for every video.
+    private data class Stamp(val nanos: Long, val size: Long, val key: Long, val extension: String)
+    private class Cached(val info: FileInfo) { var used = false }
     private class Entry(
         val file: File, val video: Boolean, val stamp: Stamp, val identity: LinuxFileId, var info: FileInfo?,
     ) {
@@ -64,7 +67,8 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
         val root = folder.toPath().toRealPath()
         check(Files.isDirectory(root) && Files.isReadable(root))
         val zone = ZoneId.systemDefault().id
-        val previous = read(root, zone)
+        val labels = MediaLabels()
+        val previous = read(root, zone, labels)
         val files = ArrayList<Entry>()
         val pending = ArrayList<Entry>()
         val context = currentCoroutineContext()
@@ -84,11 +88,13 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
                 context.ensureActive()
                 if (!attrs.isRegularFile || path.fileName.toString().startsWith('.')) return FileVisitResult.CONTINUE
                 val file = path.toFile()
-                val video = reader.isVideo(file) ?: return FileVisitResult.CONTINUE
+                val extension = file.extension.lowercase()
+                val video = reader.isVideo(extension) ?: return FileVisitResult.CONTINUE
                 if (!Files.isReadable(path)) return FileVisitResult.CONTINUE
                 val identity = attrs.identity()
-                val stamp = Stamp(identity.modified, attrs.size(), identity.key.hashCode())
-                val cached = previous?.remove(file.path)?.takeIf { it.first == stamp }?.second
+                val stamp = Stamp(identity.modified, attrs.size(), identity.indexStamp, labels.share(extension))
+                // Multiple hard links can reuse the same record.
+                val cached = previous?.get(stamp)?.also { it.used = true }?.info
                 val entry = Entry(file, video, stamp, identity, cached)
                 files.add(entry)
                 if (cached == null) pending.add(entry)
@@ -110,24 +116,24 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
             }
         }
         context.ensureActive()
-        if (previous == null || previous.isNotEmpty() || pending.isNotEmpty()) {
+        if (previous == null || pending.isNotEmpty() || previous.values.any { !it.used }) {
             write(root, zone, files)
         }
-        val labels = MediaLabels()
         files.map { it.media(labels) }
     }
 
-    private fun read(root: Path, zone: String): MutableMap<String, Pair<Stamp, FileInfo>>? = try {
+    private fun read(root: Path, zone: String, labels: MediaLabels): Map<Stamp, Cached>? = try {
         DataInputStream(cache.inputStream().buffered()).use { input ->
-            if (input.readUTF() != root.toString() || input.readUTF() != zone) return null
-            val rows = HashMap<String, Pair<Stamp, FileInfo>>()
+            // Early builds kept full paths in this file. Reject the old layout
+            // before parsing any rows; the next successful scan replaces it.
+            if (input.readInt() != FORMAT || input.readUTF() != root.toString() || input.readUTF() != zone) return null
+            val rows = HashMap<Stamp, Cached>()
             val count = input.readInt()
             repeat(count) {
-                val path = input.readUTF()
-                val stamp = Stamp(input.readLong(), input.readLong(), input.readInt())
+                val stamp = Stamp(input.readLong(), input.readLong(), input.readLong(), labels.share(input.readUTF()))
                 val info = FileInfo(input.readLong(), input.readInt(), input.readInt(), input.readLong(),
-                    input.readUTF(), input.readUnsignedByte())
-                rows[path] = stamp to info
+                    labels.share(input.readUTF()), input.readUnsignedByte())
+                rows[stamp] = Cached(info)
             }
             rows
         }
@@ -140,17 +146,20 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
             val temp = Files.createTempFile(data.toPath(), "metadata-", ".tmp")
             try {
                 DataOutputStream(Files.newOutputStream(temp).buffered()).use { out ->
+                    out.writeInt(FORMAT)
                     out.writeUTF(root.toString())
                     out.writeUTF(zone)
                     // Retry unsupported or incomplete files on the next scan.
-                    val valid = files.filter { it.info!!.width > 0 && (!it.video || it.info!!.duration > 0) }
-                    out.writeInt(valid.size)
-                    for (entry in valid) {
+                    fun valid(entry: Entry) = entry.stamp.key != 0L && entry.info!!.width > 0 &&
+                        (!entry.video || entry.info!!.duration > 0)
+                    out.writeInt(files.count(::valid))
+                    for (entry in files) {
+                        if (!valid(entry)) continue
                         val info = checkNotNull(entry.info)
-                        out.writeUTF(entry.file.path)
                         out.writeLong(entry.stamp.nanos)
                         out.writeLong(entry.stamp.size)
-                        out.writeInt(entry.stamp.key)
+                        out.writeLong(entry.stamp.key)
+                        out.writeUTF(entry.stamp.extension)
                         out.writeLong(info.captured)
                         out.writeInt(info.width)
                         out.writeInt(info.height)
@@ -166,5 +175,9 @@ internal class MediaCatalog(private val data: File, private val reader: FileMedi
         } catch (_: IOException) {
             // A read-only or full cache directory must not prevent browsing.
         }
+    }
+
+    private companion object {
+        const val FORMAT = 0x4c464d02 // LFM, layout 2
     }
 }

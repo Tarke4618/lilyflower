@@ -59,13 +59,10 @@ internal class FileMedia {
 
     private fun metadata(file: File) = runCatching { ImageMetadataReader.readMetadata(file) }.getOrNull()
 
-    fun isVideo(file: File): Boolean? {
-        val extension = file.extension.lowercase()
-        return when (extension) {
-            in videos -> true
-            in photos -> false
-            else -> null
-        }
+    fun isVideo(extension: String): Boolean? = when (extension) {
+        in videos -> true
+        in photos -> false
+        else -> null
     }
 
     fun inspect(file: File, video: Boolean): FileInfo {
