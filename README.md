@@ -4,7 +4,7 @@ An offline photo and video gallery for **Android** and **Linux**. Search by desc
 
 [Download the Android APK](https://github.com/Tarke4618/lilyflower/releases/download/v1.0/lilyflower-1.0.apk) · [Download for Linux x86-64](https://github.com/Tarke4618/lilyflower/releases/download/v1.0/lilyflower-1.0-linux-x86_64.tar.gz) · [Release notes and checksums](https://github.com/Tarke4618/lilyflower/releases/tag/v1.0)
 
-The downloads above are the published **1.0** release. This branch contains the **1.0.1** candidate, including [faster offline search and folder refresh](docs/performance.md), an ARM64 APK option and the updated gallery shown below.
+The downloads above are the published **1.0** release. This branch contains the **1.0.1** candidate, with [gallery actions and photo editing](#organize-share-and-edit), [faster offline search and folder refresh](docs/performance.md), and a smaller ARM64 APK option.
 
 <p align="center">
   <img width="30%" alt="Lilyflower welcome screen on Android" src="docs/screenshots/welcome.webp">
@@ -25,10 +25,39 @@ Both downloads include TinyCLIP. No model download, account or API key is needed
 - **Photos and Videos** have separate timelines. Videos show a wide preview, running time and file name. Open **View options** to change tile size or sort by date, size or name. **Albums** shows up to three recent items from each folder.
 - **Search** spans all accessible photos and videos. Try `waves on a beach`, `June 2026`, `IMG_1234`, or `videos yesterday`. Tap a suggestion in the sample gallery, or combine a description with a color, year, favorites or video length. English descriptions work best.
 - **Viewer** supports swiping, double-tap zoom, pinch-to-zoom and **Zoom** / **Reset** buttons. Select **Details** for the timestamp, file size, dimensions and available camera or video data. When capture time is unavailable, Lilyflower labels the fallback time or shows that it is unknown.
-- **Favorites** are local bookmarks. Long-press a tile to select items, a whole day or all results. Share a selection through Android’s share sheet. Android plays videos in the app; Linux opens the desktop video player.
+- **Favorites** are local bookmarks that follow files you move or rename in Lilyflower. Android plays videos in the app; Linux opens the desktop video player.
 - **Settings** shows indexing progress and lets you choose white, charcoal or your system theme. Sample items have labeled example dates and stay separate from your files.
 
-On Linux, use **Ctrl+F** to search, **Ctrl+R** to refresh, **Ctrl+A** to select a timeline and **Home** to return to its beginning. In the viewer, press **←** or **→** to change items, **Z** to zoom or reset and **Esc** to go back.
+## Organize, share and edit
+
+Open a photo or video for the viewer toolbar. For a batch, tap **Select** or long-press a tile, then tap more items, check a day or use **Select all**. The top bar shows the count and total size. Tap **ⓘ** for dates, album count and total video duration.
+
+<p align="center">
+  <img width="30%" alt="Multiple photos selected with Share, Favorite, Copy, Delete and More actions" src="docs/screenshots/selection.webp">
+  <img width="30%" alt="More actions for a single Android photo, including move and rename" src="docs/screenshots/more.webp">
+  <img width="30%" alt="Editing a square crop of a photo on Android" src="docs/screenshots/editor.webp">
+</p>
+
+- **Share** sends the selected files to Android’s share sheet (up to 500 at once). On Linux, copy files or paths to the clipboard or attach them to an email. Lilyflower checks the whole selection before handing it to another app. If a file has changed or disappeared, review the refreshed selection and try again.
+- **Copy** saves another copy. **More → Move to album** relocates the originals. Choose an existing album or create one. A search field appears when there are more than five destinations. New albums go in `DCIM` on Android and inside the open folder on Linux. For long batches, **Stop after this file** keeps the completed work.
+- **More → Show in album** jumps to the item’s folder and briefly highlights the tile. After copying, moving or renaming files in the current library, choose **View album** in the confirmation to find the result.
+- **More → Rename** changes a single file’s name and keeps its extension. **More** also offers external opening and a slideshow for two or more photos. Android adds **Edit in another app** and **Set as** for compatible apps.
+- **More → Edit photo** lets you crop, zoom, reposition, rotate and flip. **Save copy** creates a JPEG or PNG in `DCIM/Lilyflower` on Android or beside the original on Linux. Choose **View** to inspect the saved photo. The editor shows the export limit, up to 4,096 pixels on the longest side depending on memory. The original stays intact. Edited copies are still images and may omit metadata.
+
+### Delete and restore
+
+**Delete** always asks for confirmation. For a batch, scroll through the previews and uncheck any items you want to keep. **Keep favorites** unchecks all favorites at once. **Cancel** returns to the original selection.
+
+| Library | What happens |
+| --- | --- |
+| Android 11 and later | Move files to system trash. Use **Undo** or **Settings → Trash** to restore accessible items before Android removes them. |
+| Android 7–10 | **Delete permanently** cannot be undone. Android 10 may ask for temporary access to each containing folder. Choose that exact folder or cancel. |
+| Linux | Move files to desktop Trash. Restore them in the file manager, then refresh. If Trash is unavailable, Lilyflower leaves the originals in place. |
+| Sample gallery | **Remove** hides examples. Use **Undo** or **Settings → Restore samples** to bring them back. |
+
+### Linux shortcuts
+
+Right-click or **Ctrl+click** to toggle a tile. **Shift+click** selects a range. Use **Ctrl+A** to select a timeline, **Ctrl+C** to copy files, **Ctrl+Shift+C** to copy paths, **F2** to rename one item and **Delete** to open the confirmation. **Ctrl+F** searches, **Ctrl+R** refreshes and **Home** jumps to the top. In the viewer, use **←** / **→** to navigate, **Z** to zoom or reset, **Space** to pause or resume a slideshow and **Esc** to go back.
 
 ![Lilyflower on Linux: a photo timeline in the charcoal theme](docs/screenshots/linux.webp)
 
@@ -36,9 +65,9 @@ On Linux, use **Ctrl+F** to search, **Ctrl+R** to refresh, **Ctrl+A** to select 
 
 The gallery can be used as soon as files are listed. Visual search gradually indexes the library while the app is open. It compares the text with photos and a representative preview from each video. Results are approximate: it can miss a scene elsewhere in a clip or a subject outside the preview crop. Names and dates remain searchable even if visual search is off.
 
-The Rust engine stores media identifiers, color information and compact 512-dimensional feature vectors in local SQLite. Changed and inaccessible items are removed from the index on the next successful scan. Turn **Visual search** off to clear the index for the current library. Originals are read-only. Favorites and settings are kept separately.
+The Rust engine stores media identifiers, color information and compact 512-dimensional feature vectors in local SQLite. Changed and inaccessible items are removed from the index on the next successful scan. Turn **Visual search** off to clear the index for the current library. Browsing and indexing leave originals untouched. Favorites and settings are kept separately.
 
-Android stores this data in app-private storage and requests no Internet permission. Linux uses `$XDG_DATA_HOME/lilyflower` or `~/.local/share/lilyflower` by default, including a cache of paths and metadata for the last folder scanned. Each refresh checks the filesystem for changes. Sharing or opening a file in another program gives that program access to the selected file.
+Android stores this data in app-private storage and requests no Internet permission. Changes to your library use Android’s media permissions and system approval dialogs. Only Android 7–9 may request legacy storage write permission when you use a file action. Sharing grants read access to the selected items. Linux uses `$XDG_DATA_HOME/lilyflower` or `~/.local/share/lilyflower` by default. Each refresh checks the filesystem. Moving or renaming an unchanged file on the same filesystem can reuse its metadata and visual index entry.
 
 ## Build and test
 
@@ -65,10 +94,10 @@ The debug APK is in `android/build/outputs/apk/debug/`. Set `LILY_ABIS=x86_64` f
 
 | Directory | Responsibility |
 | --- | --- |
-| `shared/` | Kotlin Compose UI, browsing, filters, model inference, bundled sample gallery |
-| `core-engine/` | Rust CLIP tokenizer, palette extraction, incremental SQLite index and similarity scoring |
-| `android/` | MediaStore, permissions, EXIF, Media3 playback and sharing |
-| `linux/` | Folder scanning, image decoding, FFmpeg, desktop integration and JVM tests |
+| `shared/` | Kotlin Compose UI, file actions, photo editing, filters, model inference and sample gallery |
+| `core-engine/` | Rust CLIP tokenizer, palette extraction, incremental SQLite index, similarity scoring and Linux exclusive rename |
+| `android/` | MediaStore, permissions, EXIF, Media3 playback, sharing and trash |
+| `linux/` | Folder scanning, image decoding, FFmpeg, desktop file operations and JVM tests |
 | `tools/` | Model preparation, Rust cross-compilation, package checks, benchmarks and Android device tests |
 
 ## Credits
