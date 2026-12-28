@@ -70,7 +70,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     var reindex by mutableIntStateOf(0)
         private set
     var state by mutableStateOf(Browser())
-    var highlight by mutableStateOf<String?>(null)
+    internal var highlights by mutableStateOf(emptyMap<String, Media>())
     private var picking by mutableStateOf(false)
     private var anchor: String? = null
     private var selection by mutableStateOf(emptySet<String>())
@@ -93,11 +93,24 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             if (value == null) targets = emptyList()
         }
     var notice by mutableStateOf<Notice?>(null)
-    // Resolve the actual output on the next scan. A copy may have received
-    // a collision suffix, or may be outside the open desktop library.
+    // Resolve the actual outputs on the next scan. Copies may have received
+    // collision suffixes, or may be outside the open desktop library.
     private class Saved(
-        val text: String, val uri: String, val folder: String, val preview: Boolean, val changeToken: Any?,
-    )
+        val text: String, val outputs: Collection<String?>, val folder: String, val preview: Boolean,
+    ) {
+        fun resolve(available: Map<String, Media>?, copies: List<CopiedFile>): Notice.View? {
+            if (available == null) return null
+            val copied = copies.associateBy { it.uri }
+            val visible = buildMap {
+                for (uri in outputs) {
+                    val file = available[uri] ?: continue
+                    val token = copied[uri]?.changeToken
+                    if (file.folder == folder && (token == null || file.changeToken == token)) put(file.uri, file)
+                }
+            }
+            return if (visible.isEmpty()) null else Notice.View(visible, preview)
+        }
+    }
     private var saved: Saved? = null
     private var copies = emptyList<CopiedFile>()
     private var copyKeys = ""
@@ -123,7 +136,8 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     }
 
     fun startSelection() {
-        if (selection.isEmpty()) picking = true
+        selected = emptySet()
+        picking = true
     }
 
     fun select(uri: String) {
@@ -149,15 +163,17 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
 
     fun visit(browser: Browser) {
         selected = emptySet()
-        highlight = null
+        highlights = emptyMap()
         state = browser
     }
 
-    fun showInAlbum(file: Media) {
+    fun showInAlbum(file: Media) = showInAlbum(mapOf(file.uri to file))
+
+    private fun showInAlbum(files: Map<String, Media>) {
         panel = null
         viewer = null
-        visit(Browser(Section.Albums, file.folder))
-        highlight = file.uri
+        visit(Browser(Section.Albums, files.values.first().folder))
+        highlights = files
     }
 
     internal suspend fun openDesktopTrash() {
@@ -173,7 +189,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 if (action.preview) {
                     selected = emptySet()
                     viewer = Viewer(listOf(action.file), 0)
-                } else showInAlbum(action.file)
+                } else showInAlbum(action.files)
             }
             Notice.OpenTrash -> openDesktopTrash()
             null -> Unit
@@ -181,13 +197,10 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         if (notice === message) notice = null
     }
 
-    private fun reportSaved(available: Map<String, Media>?) {
+    private fun reportSaved(action: Notice.View?) {
         val output = saved ?: return
         saved = null
-        val file = available?.get(output.uri)?.takeIf {
-            it.folder == output.folder && (output.changeToken == null || it.changeToken == output.changeToken)
-        }
-        if (notice == null) notice = Notice(output.text, file?.let { Notice.View(it, output.preview) })
+        if (notice == null) notice = Notice(output.text, action)
     }
 
     fun refreshLibrary() {
@@ -319,7 +332,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 platform.actions.perform(request) { processed = it }
             }
             val changed = result.changed
-            if (action == FileAction.Copy && !sample) copies = result.copies
+            copies = result.copies
             val trash = !sample && platform.actions.trash
             // Declining system consent should behave like Cancel in the review.
             // Once a batch runs, only the attempted files are eligible for retry.
@@ -374,11 +387,9 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 trash -> "Moved $count to trash"
                 else -> "Deleted $count"
             }
-            val output = if (sample || changed.size != files.size) null else changed.values.firstOrNull()
-            if (output != null && action != FileAction.Restore) {
+            if (!sample && changed.size == files.size && action != FileAction.Restore && action != FileAction.Delete) {
                 val folder = if (action == FileAction.Rename) files.first().folder else request.target
-                val token = result.copies.firstOrNull { it.uri == output }?.changeToken
-                saved = Saved(message, output, folder, action == FileAction.Edit, token)
+                saved = Saved(message, changed.values, folder, action == FileAction.Edit)
             } else notice = Notice(message, recovery)
         } catch (e: CancellationException) {
             throw e
@@ -408,7 +419,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
 
     private class Scan(
         val items: List<Media>, val available: Map<String, Media>?,
-        val parents: Map<String, String>, val copyKeys: String,
+        val parents: Map<String, String>, val copyKeys: String, val view: Notice.View?,
     )
 
     suspend fun load() {
@@ -418,6 +429,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             val started = refresh
             val previous = items
             val copied = copies
+            val pending = saved
             val previousStamp = stamp
             val current = if (access == Access.Full) withContext(Dispatchers.IO) { platform.libraryStamp() } else null
             if (previous != null && current != null && current == previousStamp) return
@@ -433,7 +445,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 if (previous == snapshot) null else {
                     val available = previous?.let { snapshot.associateBy(Media::uri) }
                     val reuse = if (prefs.visual) verifiedCopyKeys(copied, available) else ""
-                    Scan(snapshot, available, albumParents(snapshot), reuse)
+                    Scan(snapshot, available, albumParents(snapshot), reuse, pending?.resolve(available, copied))
                 }
             }
             // A scan begun before a file operation cannot resolve its result.
@@ -454,8 +466,9 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                     } else if (snapshot.isEmpty()) picking = false
                     if (viewer?.items?.any { available[it.uri] != it } == true) viewer = null
                     if (targets.any { available[it.uri] != it }) panel = null
-                    highlight?.let { if (it !in available) highlight = null }
-                    (notice?.action as? Notice.View)?.file?.let { if (available[it.uri] != it) notice = null }
+                    if (highlights.any { (uri, item) -> available[uri] != item }) highlights = emptyMap()
+                    val view = notice?.action as? Notice.View
+                    if (view != null && view.files.any { (uri, item) -> available[uri] != item }) notice = null
                     thumbnails.retain(available)
                 }
                 if (state.album != null && snapshot.none { it.folder == state.album }) visit(Browser(Section.Albums))
@@ -464,12 +477,14 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 copyKeys = update.copyKeys
                 items = snapshot
             }
-            reportSaved(update?.available)
+            reportSaved(update?.view)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             thumbnails.clear()
             viewer = null
+            highlights = emptyMap()
+            if (notice?.action is Notice.View) notice = null
             selected = emptySet()
             panel = null
             items = null
@@ -568,8 +583,8 @@ class Listing(
     val folders: List<Album> = emptyList(),
 ) {
     /** Grid positions include either a single sort label or a header per day. */
-    fun tileIndex(uri: String): Int? {
-        val index = items.indexOfFirst { it.uri == uri }
+    fun tileIndex(uris: Set<String>): Int? {
+        val index = items.indexOfFirst { it.uri in uris }
         if (index < 0) return null
         return index + if (days.isEmpty()) 1 else days.indexOfLast { it.start <= index } + 1
     }

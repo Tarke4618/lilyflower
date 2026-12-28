@@ -106,6 +106,8 @@ internal fun List<Media>.countLabel(): String = if (size == 1) "1 item" else "$s
 class Notice(val text: String, val action: Action? = null) {
     sealed class Action(val label: String)
     class Undo(val task: FileTask) : Action("Undo")
-    class View(val file: Media, val preview: Boolean) : Action(if (preview) "View" else "View album")
+    class View(val files: Map<String, Media>, val preview: Boolean) : Action(if (preview) "View" else "View album") {
+        val file get() = files.values.first()
+    }
     object OpenTrash : Action("Open Trash")
 }

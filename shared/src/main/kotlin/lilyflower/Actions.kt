@@ -41,8 +41,10 @@ internal fun ActionStrip(app: Gallery, files: List<Media>, viewer: Boolean) {
     val normal = if (viewer) Color.White else ink.onSurface
     val accent = if (viewer) Color(0xFFFF8994) else ink.primary
     val background = if (viewer) Color(0xFF1E1E21) else ink.surfaceContainer
-    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), Alignment.Center) {
-        Row(Modifier.widthIn(max = 510.dp).fillMaxWidth().background(background, RoundedCornerShape(22.dp))
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+        val expanded = maxWidth >= 600.dp
+        Row(Modifier.widthIn(max = if (expanded) 748.dp else 510.dp).fillMaxWidth()
+            .background(background, RoundedCornerShape(22.dp))
             .padding(horizontal = 3.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             @Composable
             fun RowScope.Tool(
@@ -65,11 +67,20 @@ internal fun ActionStrip(app: Gallery, files: List<Media>, viewer: Boolean) {
                 app.toggleFavorites(if (viewer) setOf(files.first().uri) else app.selected)
                 app.selected = emptySet()
             }
-            if (viewer) {
-                Tool(Lucide.Info, "Details") { app.show(Panel.Details, files) }
-            } else {
+            if (expanded && files.size == 1) {
+                if (files.first().video) {
+                    Tool(Lucide.ExternalLink, "Open with") { app.launch(ExternalAction.Open, files) }
+                } else {
+                    Tool(Lucide.Crop, "Edit", description = "Edit photo") { app.show(Panel.Edit, files) }
+                }
+            }
+            if (!viewer || expanded) {
                 Tool(Lucide.Copy, "Copy", description = "Copy to album") { app.show(Panel.Copy, files) }
             }
+            if (expanded && !app.sample) {
+                Tool(Lucide.FolderInput, "Move", description = "Move to album") { app.show(Panel.Move, files) }
+            }
+            if (viewer) Tool(Lucide.Info, "Details") { app.show(Panel.Details, files) }
             Tool(Lucide.Trash2, "Delete", accent) { app.show(Panel.Delete, files) }
             Tool(Lucide.Ellipsis, "More", description = "More actions") { app.show(Panel.Actions, files) }
         }
@@ -240,8 +251,9 @@ private fun ReviewDeletion(
                 Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, file, 224) }
                 Column(Modifier.weight(1f)) {
                     Text(file.name, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val duration = if (file.video) "${runtime(file.duration)} · " else ""
-                    Text("$duration${app.albumLabel(file)} · ${fileSize(file.bytes)}", color = ink.onSurfaceVariant,
+                    val duration = if (file.video) " · ${runtime(file.duration)}" else ""
+                    val size = fileSize(file.bytes).replace(' ', '\u00a0')
+                    Text("${app.albumLabel(file)}$duration · $size", color = ink.onSurfaceVariant,
                         style = type.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 if (file.uri in favorites) {

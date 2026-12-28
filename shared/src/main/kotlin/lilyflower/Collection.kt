@@ -92,17 +92,17 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean, wide: Bool
     }
     LaunchedEffect(screen.query, screen.filters, screen.album, app.prefs.order) {
         if (screen.searching) searchGrid.scrollToItem(0)
-        if (screen.album != null && app.highlight == null) albumGrid.scrollToItem(0)
+        if (screen.album != null && app.highlights.isEmpty()) albumGrid.scrollToItem(0)
     }
-    val reveal = app.highlight
-    if (reveal != null && !listing.busy) {
+    val reveal = app.highlights
+    if (reveal.isNotEmpty() && !listing.busy) {
         LaunchedEffect(reveal, listing) {
             // When returning to the current album, the refreshed listing may
             // arrive one frame after a copy has been added to the library.
-            val tile = listing.tileIndex(reveal) ?: return@LaunchedEffect
+            val tile = listing.tileIndex(reveal.keys) ?: return@LaunchedEffect
             albumGrid.scrollToItem(tile)
             delay(3000)
-            app.highlight = null
+            app.highlights = emptyMap()
         }
     }
     Row(Modifier.fillMaxSize()) {
@@ -335,6 +335,8 @@ private fun SelectionBar(app: Gallery, space: Dp, items: List<Media>, selected: 
         }
         if (items.size > app.selected.size) {
             TextButton({ app.selectAll(items) }) { Text("Select all") }
+        } else if (selected.isNotEmpty()) {
+            TextButton(app::startSelection) { Text("Clear all") }
         }
         if (selected.isNotEmpty()) Action(Lucide.Info, "Selection details") { app.show(Panel.Details, selected) }
     }
@@ -490,7 +492,7 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
     val active = file.uri in app.selected
     val starred = file.uri in app.favorites
     val selecting = app.selecting
-    val revealed = !selecting && file.uri == app.highlight
+    val revealed = !selecting && app.highlights[file.uri] == file
     val hover = if (app.platform.desktop) remember { MutableInteractionSource() } else null
     val hovered = hover != null && hover.collectIsHoveredAsState().value && !selecting
     val radius = RoundedCornerShape(if (landscape) 14.dp else 9.dp)
@@ -572,8 +574,9 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
                 .background(Color.Black.copy(alpha = .52f), CircleShape), Alignment.Center) {
                 FilledHeart(15.dp, Color.White)
             }
-            if (file.video && !revealed) {
-                Row(Modifier.align(Alignment.BottomEnd).padding(if (landscape) 10.dp else 5.dp)
+            if (file.video) {
+                Row(Modifier.align(Alignment.BottomEnd).padding(bottom = if (revealed) 26.dp else 0.dp)
+                    .padding(if (landscape) 10.dp else 5.dp)
                     .background(Color.Black.copy(alpha = .72f), CircleShape)
                     .padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Lucide.Play, null, Modifier.size(12.dp), Color.White)
@@ -590,7 +593,7 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
                 Text(file.timeLabel, style = type.bodySmall, color = ink.onSurfaceVariant, maxLines = 1)
             }
             if (app.state.searching) {
-                Text("${file.album}  ·  ${file.day?.format(shortDate) ?: "Date unavailable"}",
+                Text("${app.albumLabel(file)}  ·  ${file.day?.format(shortDate) ?: "Date unavailable"}",
                     Modifier.padding(start = 3.dp, end = 3.dp, bottom = 8.dp), style = type.bodySmall,
                     color = ink.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

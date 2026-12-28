@@ -103,7 +103,7 @@ class FileActionsTest {
         assertEquals("boat (1).jpg", assertIs<Notice.View>(copied.action).file.name)
         app.followNotice(copied)
         assertEquals(Browser(Section.Albums, album.path), app.state)
-        assertEquals(File(album, "boat (1).jpg").toURI().toASCIIString(), app.highlight)
+        assertEquals(setOf(File(album, "boat (1).jpg").toURI().toASCIIString()), app.highlights.keys)
         assertNull(app.notice)
         app.runChange(FileAction.Move, listOf(first), album.path)
         val moved = assertNotNull(app.notice)
@@ -144,6 +144,10 @@ class FileActionsTest {
         app.index.releaseText()
         val newFiles = app.items.orEmpty().filter { it !in originals }
         assertEquals(setOf("花 (1).jpg", "clip (1).mp4"), newFiles.map { it.name }.toSet())
+        app.followNotice(assertNotNull(app.notice))
+        assertEquals(Browser(Section.Albums, root.path), app.state)
+        assertEquals(newFiles.associateBy { it.uri }, app.highlights)
+        assertFalse(app.selecting)
         for (copy in newFiles) {
             val original = originals.single { it.video == copy.video }
             assertNotEquals(original.changeToken, copy.changeToken)
@@ -222,7 +226,7 @@ class FileActionsTest {
         assertNull(app.notice)
         app.followNotice(copied)
         assertEquals(Browser(), app.state)
-        assertNull(app.highlight)
+        assertTrue(app.highlights.isEmpty())
     }
 
     @Test fun replacementWithMatchingNameTimeAndSizeIsNotTheSelectedPhoto() = library { platform, root ->
@@ -360,6 +364,12 @@ class FileActionsTest {
         assertEquals(files.subList(2, 6).map { it.uri }.toSet(), app.selected)
         app.selectRange(files.reversed(), files.lastIndex - 8)
         assertEquals(files.subList(2, 9).map { it.uri }.toSet(), app.selected)
+        app.selectAll(files)
+        app.startSelection()
+        assertTrue(app.selecting)
+        assertTrue(app.selected.isEmpty())
+        app.selectRange(files, 2)
+        assertEquals(setOf(files[2].uri), app.selected)
         app.visit(Browser(Section.Favorites))
         assertFalse(app.selecting)
         app.selectRange(files, 0)
@@ -378,18 +388,19 @@ class FileActionsTest {
         app.show(Panel.Actions, listOf(target))
         app.showInAlbum(target)
         assertEquals(Browser(Section.Albums, target.folder), app.state)
-        assertEquals(target.uri, app.highlight)
+        assertEquals(mapOf(target.uri to target), app.highlights)
         assertFalse(app.selecting)
         assertNull(app.panel)
         val album = results(files, app.state, Order.Recent, emptySet())
         val days = timeline(album)
         val timeline = Listing(items = album, days = days)
         assertTrue(days.size > 1)
-        assertEquals(album.lastIndex + days.size, timeline.tileIndex(target.uri))
-        assertEquals(1, Listing(items = album.reversed()).tileIndex(target.uri))
-        assertNull(timeline.tileIndex("missing"))
+        assertEquals(album.lastIndex + days.size, timeline.tileIndex(app.highlights.keys))
+        assertEquals(1, Listing(items = album.reversed()).tileIndex(app.highlights.keys))
+        assertEquals(1, timeline.tileIndex(setOf(target.uri, album.first().uri)))
+        assertNull(timeline.tileIndex(setOf("missing")))
         app.back {}
-        assertNull(app.highlight)
+        assertTrue(app.highlights.isEmpty())
     }
 
     @Test fun stopBetweenFilesRetainsSelectionAndUpdatesMovedFavorites() = library { base, root ->

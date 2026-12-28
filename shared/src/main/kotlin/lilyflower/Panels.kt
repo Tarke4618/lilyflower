@@ -237,7 +237,7 @@ private fun DetailsPanel(app: Gallery, item: Media) {
             Spacer(Modifier.height(13.dp))
             val facts = buildMap {
                 put("File name", item.name)
-                put("Album", item.album)
+                put("Album", app.albumLabel(item))
                 put("Size", fileSize(item.bytes))
                 item.dimensions?.let { put("Dimensions", it) }
                 if (item.video) put("Duration", if (item.duration > 0) runtime(item.duration) else "Unavailable")
