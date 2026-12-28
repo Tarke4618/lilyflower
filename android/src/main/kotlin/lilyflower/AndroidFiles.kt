@@ -357,7 +357,11 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
                 if (edit == null && !item.sample && item.changed > 0) path.setLastModified(item.changed)
                 MediaScannerConnection.scanFile(activity, arrayOf(path.absolutePath), null, null)
             }
-            return output
+            // Inserts use a writable volume; the gallery scans the aggregate
+            // external collection. Return the URI that will appear in that scan.
+            val external = if (item.video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            return ContentUris.withAppendedId(external, ContentUris.parseId(output))
         } catch (e: Exception) {
             created?.let { runCatching { resolver.delete(it, null, null) } }
             legacy?.delete()

@@ -97,10 +97,11 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean) {
     val reveal = app.highlight
     if (reveal != null && !listing.busy) {
         LaunchedEffect(reveal, listing) {
-            listing.tileIndex(reveal)?.let {
-                albumGrid.scrollToItem(it)
-                delay(3000)
-            }
+            // When returning to the current album, the refreshed listing may
+            // arrive one frame after a copy has been added to the library.
+            val tile = listing.tileIndex(reveal) ?: return@LaunchedEffect
+            albumGrid.scrollToItem(tile)
+            delay(3000)
             app.highlight = null
         }
     }

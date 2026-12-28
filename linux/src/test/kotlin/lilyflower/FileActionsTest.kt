@@ -87,6 +87,62 @@ class FileActionsTest {
         assertFalse(keep.exists())
         assertTrue(File(out, keep.name).exists())
         assertContains(app.notice?.text.orEmpty(), "1 of 2")
+        assertNull(app.notice?.actionLabel)
+    }
+
+    @Test fun viewAlbumUsesActualSavedNameAndOnlyLinksToVisibleFiles() = library { platform, root ->
+        val source = platform.sampleFile("photo_124.jpg").copyTo(File(root, "boat.jpg"))
+        val album = File(root, "Trip").apply { mkdir() }
+        platform.sampleFile("photo_106.jpg").copyTo(File(album, source.name))
+        val app = Gallery(platform, Access.Full, Preferences(platform))
+        app.load()
+        val first = app.items.orEmpty().single { it.folder == root.path }
+        app.runChange(FileAction.Copy, listOf(first), album.path)
+        val copied = assertNotNull(app.notice)
+        assertEquals("View album", copied.actionLabel)
+        assertEquals("boat (1).jpg", copied.result?.name)
+        app.followNotice(copied)
+        assertEquals(Browser(Section.Albums, album.path), app.state)
+        assertEquals(File(album, "boat (1).jpg").toURI().toASCIIString(), app.highlight)
+        assertNull(app.notice)
+        app.runChange(FileAction.Move, listOf(first), album.path)
+        val moved = assertNotNull(app.notice)
+        val item = assertNotNull(moved.result)
+        assertEquals("boat (2).jpg", item.name)
+        app.runChange(FileAction.Rename, listOf(item), "Boat at sea.jpg")
+        app.followNotice(moved)
+        val rename = assertNotNull(app.notice)
+        assertEquals("Boat at sea.jpg", rename.result?.name)
+        val outside = File(root.parentFile, "Outside").apply { mkdir() }
+        app.runChange(FileAction.Copy, listOf(assertNotNull(rename.result)), outside.path)
+        assertTrue(File(outside, "Boat at sea.jpg").isFile)
+        assertEquals("Copied 1 item", app.notice?.text)
+        assertNull(app.notice?.actionLabel)
+    }
+
+    @Test fun editedCopyCanBePreviewedAndOldLinksExpireOnRefresh() = library { platform, root ->
+        platform.sampleFile("photo_124.jpg").copyTo(File(root, "boat.jpg"))
+        val app = Gallery(platform, Access.Full, Preferences(platform))
+        app.load()
+        val before = app.items.orEmpty()
+        app.viewer = Viewer(before, 0)
+        app.submit(FileTask(FileAction.Edit, before, root.path, PhotoEdit().rotate()))
+        app.execute(assertNotNull(app.task))
+        app.load()
+        val saved = assertNotNull(app.notice)
+        assertEquals("View", saved.actionLabel)
+        assertEquals("boat.jpg", app.viewer?.items?.single()?.name)
+        app.followNotice(saved)
+        assertEquals("boat-edited.jpg", app.viewer?.items?.single()?.name)
+        app.back {}
+        app.runChange(FileAction.Copy, before, root.path)
+        val copied = assertNotNull(app.notice)
+        assertTrue(File(root, "boat (1).jpg").delete())
+        app.load()
+        assertNull(app.notice)
+        app.followNotice(copied)
+        assertEquals(Browser(), app.state)
+        assertNull(app.highlight)
     }
 
     @Test fun replacementWithMatchingNameTimeAndSizeIsNotTheSelectedPhoto() = library { platform, root ->

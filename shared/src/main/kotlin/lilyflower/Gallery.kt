@@ -89,6 +89,10 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             if (value == null) targets = emptyList()
         }
     var notice by mutableStateOf<Notice?>(null)
+    // Resolve the actual output on the next scan. A copy may have received
+    // a collision suffix, or may be outside the open desktop library.
+    private class Saved(val text: String, val uri: String, val folder: String, val preview: Boolean)
+    private var saved: Saved? = null
     var task by mutableStateOf<FileTask?>(null)
         private set
     internal var outgoing by mutableStateOf<ExternalRequest?>(null)
@@ -146,6 +150,25 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         viewer = null
         visit(Browser(Section.Albums, file.folder))
         highlight = file.uri
+    }
+
+    internal fun followNotice(message: Notice) {
+        if (notice !== message || busy) return
+        notice = null
+        message.undo?.let { submit(it); return }
+        val file = message.result ?: return
+        if (file !in items.orEmpty()) return
+        if (message.preview) {
+            selected = emptySet()
+            viewer = Viewer(listOf(file), 0)
+        } else showInAlbum(file)
+    }
+
+    private fun reportSaved(available: Map<String, Media>?) {
+        val output = saved ?: return
+        saved = null
+        val file = available?.get(output.uri)?.takeIf { it.folder == output.folder }
+        if (notice == null) notice = Notice(output.text, result = file, preview = output.preview)
     }
 
     fun refreshLibrary() {
@@ -234,6 +257,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         }
         panel = null
         notice = null
+        saved = null
         processed = 0
         task = request
     }
@@ -324,7 +348,11 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 trash -> "Moved $count to trash"
                 else -> "Deleted $count"
             }
-            notice = Notice(message, undo)
+            val output = if (sample || changed.size != files.size) null else changed.values.firstOrNull()
+            if (output != null && action != FileAction.Restore) {
+                val folder = if (action == FileAction.Rename) files.first().folder else request.target
+                saved = Saved(message, output, folder, action == FileAction.Edit)
+            } else notice = Notice(message, undo)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -355,6 +383,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
         if (task != null) return
         readError = false
         try {
+            val started = refresh
             val previous = items
             val previousStamp = stamp
             val current = if (access == Access.Full) withContext(Dispatchers.IO) { platform.libraryStamp() } else null
@@ -367,6 +396,8 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 // validate on first open. Avoid a second map of every URI.
                 if (previous == snapshot) null else snapshot to previous?.let { snapshot.associateBy(Media::uri) }
             }
+            // A scan begun before a file operation cannot resolve its result.
+            if (task != null || refresh != started) return
             stamp = current
             if (update != null) {
                 val (snapshot, available) = update
@@ -381,12 +412,15 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                     } else if (snapshot.isEmpty()) picking = false
                     if (viewer?.items?.any { available[it.uri] != it } == true) viewer = null
                     if (targets.any { available[it.uri] != it }) panel = null
+                    highlight?.let { if (it !in available) highlight = null }
+                    notice?.result?.let { if (available[it.uri] != it) notice = null }
                     thumbnails.retain(available)
                 }
                 if (state.album != null && snapshot.none { it.folder == state.album }) visit(Browser(Section.Albums))
                 indexed = null
                 items = snapshot
             }
+            reportSaved(update?.second)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -398,6 +432,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             stamp = null
             indexed = null
             readError = true
+            reportSaved(null)
         } finally {
             loading = false
         }
@@ -444,11 +479,11 @@ fun Lilyflower(platform: Platform, revision: Int, active: Boolean, startWithSamp
     LaunchedEffect(app, app.notice) {
         val message = app.notice ?: return@LaunchedEffect
         val answer = app.messages.showSnackbar(
-            message.text, actionLabel = message.undo?.let { "Undo" },
-            duration = if (message.undo != null) SnackbarDuration.Long else SnackbarDuration.Short,
+            message.text, actionLabel = message.actionLabel,
+            duration = if (message.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short,
         )
-        app.notice = null
-        if (answer == SnackbarResult.ActionPerformed) message.undo?.let(app::submit)
+        if (answer == SnackbarResult.ActionPerformed) app.followNotice(message)
+        else if (app.notice === message) app.notice = null
     }
     LilyTheme(platform.faces, dark) {
         Surface(Modifier.fillMaxSize(), color = if (app.viewer == null) ink.surface else androidx.compose.ui.graphics.Color.Black) {

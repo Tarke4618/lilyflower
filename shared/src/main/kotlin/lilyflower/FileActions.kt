@@ -98,4 +98,13 @@ internal fun String.suffix(): String = lastIndexOf('.').let { if (it > 0) substr
 
 internal fun List<Media>.countLabel(): String = if (size == 1) "1 item" else "$size items"
 
-class Notice(val text: String, val undo: FileTask? = null)
+class Notice(
+    val text: String, val undo: FileTask? = null, val result: Media? = null, val preview: Boolean = false,
+) {
+    val actionLabel get() = when {
+        undo != null -> "Undo"
+        result == null -> null
+        preview -> "View"
+        else -> "View album"
+    }
+}
