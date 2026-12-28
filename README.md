@@ -22,7 +22,7 @@ Both downloads include TinyCLIP. No model download, account or API key is needed
 
 ## Using the gallery
 
-- **Photos and Videos** have separate timelines. Videos show a wide preview, running time and file name. Open **View options** to change tile size or sort by date, size or name. **Albums** shows up to three recent items from each folder.
+- **Photos and Videos** have separate timelines. Videos show a wide preview, running time and file name. Open **View options** to change tile size or sort by date, size or name. **Albums** shows up to three recent items from each folder. Albums with the same name show their differing parent folders.
 - **Search** spans all accessible photos and videos. Try `waves on a beach`, `June 2026`, `IMG_1234`, or `videos yesterday`. Tap a suggestion in the sample gallery, or combine a description with a color, year, favorites or video length. English descriptions work best.
 - **Viewer** supports swiping, double-tap zoom, pinch-to-zoom and **Zoom** / **Reset** buttons. Select **Details** for the timestamp, file size, dimensions and available camera or video data. When capture time is unavailable, Lilyflower labels the fallback time or shows that it is unknown.
 - **Favorites** are local bookmarks that follow files you move or rename in Lilyflower. Android plays videos in the app; Linux opens the desktop video player.
@@ -30,7 +30,7 @@ Both downloads include TinyCLIP. No model download, account or API key is needed
 
 ## Organize, share and edit
 
-Open a photo or video for the viewer toolbar. For a batch, tap **Select** or long-press a tile, then tap more items, check a day or use **Select all**. The top bar shows the count and total size. Tap **ⓘ** for dates, album count and total video duration.
+Open a photo or video for the viewer toolbar. Wider screens have room for extra shortcuts, including **Edit**, **Copy** and **Move**. For a batch, tap **Select** or long-press a tile, then tap more items, check a day or use **Select all**. **Clear all** lets you start again without leaving selection mode. The top bar shows the count and total size. Tap **ⓘ** for dates, album count and total video duration.
 
 <p align="center">
   <img width="30%" alt="Multiple photos selected with Share, Favorite, Copy, Delete and More actions" src="docs/screenshots/selection.webp">
@@ -39,8 +39,8 @@ Open a photo or video for the viewer toolbar. For a batch, tap **Select** or lon
 </p>
 
 - **Share** sends the selected files to Android’s share sheet (up to 500 at once). On Linux, copy files or paths to the clipboard or attach them to an email. Lilyflower checks the whole selection before handing it to another app. If a file has changed or disappeared, review the refreshed selection and try again.
-- **Copy** saves another copy. **More → Move to album** relocates the originals. Choose an existing album or create one. A search field appears when there are more than five destinations. New albums go in `DCIM` on Android and inside the open folder on Linux. For long batches, **Stop after this file** keeps the completed work.
-- **More → Show in album** jumps to the item’s folder and briefly highlights the tile. After copying, moving or renaming files in the current library, choose **View album** in the confirmation to find the result.
+- **Copy** saves another copy. **More → Move to album** relocates the originals. Choose an existing album or create one. With more than five destinations you can search by album name or parent folder. New albums go in `DCIM` on Android and inside the open folder on Linux. For long batches, **Stop after this file** keeps the completed work.
+- **More → Show in album** jumps to the item’s folder. After copying, moving or renaming files in the current library, choose **View album** to scroll to the first result and briefly highlight the saved items. The labels show the actual file names, including any added to avoid a collision.
 - **More → Rename** changes a single file’s name and keeps its extension. **More** also offers external opening and a slideshow for two or more photos. Android adds **Edit in another app** and **Set as** for compatible apps.
 - **More → Edit photo** lets you crop, zoom, reposition, rotate and flip. **Save copy** creates a JPEG or PNG in `DCIM/Lilyflower` on Android or beside the original on Linux. Choose **View** to inspect the saved photo. The editor shows the export limit, up to 4,096 pixels on the longest side depending on memory. The original stays intact. Edited copies are still images and may omit metadata.
 
@@ -65,7 +65,7 @@ Right-click or **Ctrl+click** to toggle a tile. **Shift+click** selects a range.
 
 The gallery can be used as soon as files are listed. Visual search gradually indexes the library while the app is open. It compares the text with photos and a representative preview from each video. Results are approximate: it can miss a scene elsewhere in a clip or a subject outside the preview crop. Names and dates remain searchable even if visual search is off.
 
-The Rust engine stores media identifiers, color information and compact 512-dimensional feature vectors in local SQLite. Changed and inaccessible items are removed from the index on the next successful scan. Turn **Visual search** off to clear the index for the current library. Browsing and indexing leave originals untouched. Favorites and settings are kept separately.
+The Rust engine stores media identifiers, color information and compact 512-dimensional feature vectors in local SQLite. Changed and inaccessible items are removed from the index on the next successful scan. On Android 11+ and Linux, a copy made in Lilyflower can reuse the original’s search data when the next scan verifies both files. Edits are indexed separately. Turn **Visual search** off to clear the index for the current library. Browsing and indexing leave originals untouched. Favorites and settings are kept separately.
 
 Android stores this data in app-private storage and requests no Internet permission. Changes to your library use Android’s media permissions and system approval dialogs. Only Android 7–9 may request legacy storage write permission when you use a file action. Sharing grants read access to the selected items. Linux uses `$XDG_DATA_HOME/lilyflower` or `~/.local/share/lilyflower` by default. Each refresh checks the filesystem. Moving or renaming an unchanged file on the same filesystem can reuse its metadata and visual index entry.
 

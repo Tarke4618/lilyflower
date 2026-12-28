@@ -85,8 +85,9 @@ jobs:
           test -s "$app/lib/libonnxruntime4j_jni.so"
           test -s "$app/lib/liblilyflower_core.so"
           python3 tools/check_models.py "$app/models" "$apk" "$arm"
-          javac --release 17 -cp "$app/lib/*" -d "$RUNNER_TEMP" tools/GalleryBenchmark.java
+          javac --release 17 -cp "$app/lib/*" -d "$RUNNER_TEMP" tools/{Gallery,AlbumCopy}Benchmark.java
           java -Djava.awt.headless=true -Xmx384m -cp "$RUNNER_TEMP:$app/lib/*" GalleryBenchmark
+          java -Djava.awt.headless=true -Xmx192m -XX:TieredStopAtLevel=1 -cp "$RUNNER_TEMP:$app/lib/*" AlbumCopyBenchmark
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages

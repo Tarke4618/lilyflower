@@ -336,6 +336,7 @@ def check_actions(sdk, receiver):
     tap("Copy")
     tap("View album")
     find("Highlights")
+    capture("mixed-album")
     pair = [("IMG_0001.jpg", "photo_1025.jpg"), ("VID_0004.mp4", "flower.mp4")]
     for name, source in pair:
         verify_file(f"Highlights/{name}", source)
@@ -356,6 +357,46 @@ def check_actions(sdk, receiver):
         find("Highlights", consent=True)
         for name, source in pair:
             verify_file(f"Highlights/{name}", source)
+
+
+def check_same_named_albums():
+    """Exercise the picker with identical folder names and immediate parents."""
+    shell("am", "force-stop", PACKAGE)
+    root = "LilyTrips"
+    shell(f"test ! -e /sdcard/DCIM/{root}")
+    for year, name, source in [("2024", "Coast.jpg", "photo_108.jpg"), ("2025", "Boat.jpg", "photo_124.jpg")]:
+        folder = f"/sdcard/DCIM/{root}/{year}/Trips/Camera"
+        shell("mkdir", "-p", folder)
+        adb("push", f"shared/sample/{source}", f"{folder}/{name}")
+        shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+              "-d", f"file://{folder}/{name}")
+    launch()
+    tap("Albums")
+    find("2024/Trips")
+    find("2025/Trips")
+    capture("same-name-albums")
+    tap("2025/Trips")
+    find("Boat.jpg")
+    find("2025/Trips")
+    capture("album-title")
+    tap("Select")
+    tap("Select all")
+    tap("Clear all")
+    find("Select items")
+    tap("Boat.jpg")
+    tap("Copy to album")
+    tap("Find an album")
+    shell("input", "text", "2024")
+    find("2024/Trips/Camera")
+    capture("album-filter")
+    tap("2024/Trips/Camera")
+    tap("View album")
+    find("2024/Trips")
+    find("Boat.jpg")
+    find("Coast.jpg")
+    for year in ("2024", "2025"):
+        verify_file(f"{root}/{year}/Trips/Camera/Boat.jpg", "photo_124.jpg")
+    verify_file(f"{root}/2024/Trips/Camera/Coast.jpg", "photo_108.jpg")
 
 
 def smoke(apk, receiver=None):
@@ -488,6 +529,10 @@ def smoke(apk, receiver=None):
     find("IMG_0005.jpg")
     capture("charcoal")
     check_actions(sdk, receiver)
+    if sdk >= 30:
+        # The restored albums above bring this fixture to six destinations,
+        # the point at which the picker offers a search field.
+        check_same_named_albums()
     print("Android smoke test passed")
 
 

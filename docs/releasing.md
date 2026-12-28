@@ -11,9 +11,11 @@ The Android version name and archive version come from `lilyflowerVersion` in `g
 
 Use fresh disposable emulators and temporary desktop libraries. `tools/smoke_android.py` creates test files in DCIM, grants media access and exercises real copy, move, rename and deletion. It checks the files independently with ADB, including the original bytes after editing. It also checks batch review, **Keep favorites**, cancellation, the saved photo and a new album containing both a photo and video. The Android 10 test accepts only the designated test album in the system folder picker. On Android 11 and later the test declines a narrowed trash request, checks the selection and original files, then exercises Undo and restoration after restarting the app.
 
+The Android 15 test also creates two `Camera` folders with the same immediate parent name. It checks the album labels, clears a selection, filters the picker by year and verifies the copy in the chosen folder.
+
 `tools/share-test/` builds a separate receiver with no storage or network permissions. It reads the URIs from the share sheet, checks for unexpected write grants and returns checksums of the received files. This APK is used only for emulator tests.
 
-Linux tests use temporary directories, including a second filesystem when `/dev/shm` is available. For manual tests of desktop Trash, isolate `XDG_DATA_HOME` in a disposable profile on the same filesystem as the test library. Verify the trashed bytes and the corresponding `.trashinfo` records.
+Linux tests use temporary directories, including a second filesystem when `/dev/shm` is available. `tools/AlbumCopyBenchmark.java` checks the extracted package by copying the bundled fixtures and comparing the bytes, color masks and scores in both albums. For manual tests of desktop Trash, isolate `XDG_DATA_HOME` in a disposable profile on the same filesystem as the test library. Verify the trashed bytes and the corresponding `.trashinfo` records.
 
 ## Signing
 

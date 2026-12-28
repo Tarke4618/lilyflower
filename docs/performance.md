@@ -8,7 +8,7 @@ These measurements compare the published 1.0 Linux distribution with the 1.0.1 c
 | --- | ---: | ---: |
 | Universal Android APK | 90.1 MiB | 86.9 MiB |
 | Standalone ARM64 APK | — | 70.2 MiB |
-| Linux x86-64 tar.gz | 111.9 MiB | 105.2 MiB |
+| Linux x86-64 tar.gz | 111.9 MiB | 105.3 MiB |
 
 The 1.0 files are published builds. The 1.0.1 sizes come from local release builds before APK signing. The universal APK supports 64-bit ARM, 32-bit ARM and x86-64. The ARM64 package contains the same model and features, with native libraries for one architecture.
 
@@ -37,6 +37,21 @@ In a separate graphical test, the first photos appeared in **1.55 s**, down from
 
 A separate Linux test compared two 1.0.1 builds to isolate the metadata cache change. Each run scanned eight copies of the 16-item sample album, renamed their parent directory on the same filesystem, then scanned again. The median rescan across five runs fell from **252 ms to 8.7 ms**. The earlier cache stored each path and ran `ffprobe` again for all eight videos. The new cache used file identities, avoided all eight repeat probes and occupied 8,548 bytes, down from 23,160 bytes for these paths. The gallery still checked that all 128 files were present and readable.
 
+### Copying an indexed album
+
+A second comparison between 1.0.1 builds measured **Copy to album** with 15 photos and one video. The median time from starting the copy until both albums were searchable fell from **783 ms to 33 ms** across five alternating runs per build. Writing the files took about 20 ms in both builds. The subsequent scan fell from 63 to 8 ms and the index update from 702 to 4 ms. These local timings exclude drawing the UI and the initial indexing of the originals.
+
+The Linux scanner can reuse EXIF data and video probe results for copies it has verified. Tracing `ffprobe` confirmed a single call for the original video and none for the copy. On Linux and Android 11+, the next scan checks the source and destination identities before SQLite transfers the color mask and packed vector. Each destination has its own index entry. Missing identities, changed files and edited photos use the normal indexing path.
+
+Run this test against an extracted 1.0.1 build with `new` set as below. It checks the copied bytes, color masks and search scores for all 16 pairs.
+
+```sh
+mkdir -p build/bench
+javac --release 17 -cp "$new/lib/*" -d build/bench tools/AlbumCopyBenchmark.java
+java -Djava.awt.headless=true -Xmx192m -XX:TieredStopAtLevel=1 \
+  -cp "build/bench:$new/lib/*" AlbumCopyBenchmark
+```
+
 ### Reproduce the desktop benchmark
 
 Use a JDK, FFmpeg, `ffprobe` and GNU `time`. Set `old` and `new` to the **extracted** application directories containing `bin`, `lib`, `models` and `sample`. Run from the repository root:
@@ -61,5 +76,7 @@ The benchmark copies only the bundled examples into a temporary gallery, checks 
 
 - Android copies 57.6 MiB of model data into private storage after both encoders have been used, down from 81.7 MiB. The app reads the compressed token pages directly from the APK. These amounts exclude the APK itself, native libraries and user-dependent index files.
 - The vocabulary still has 49,408 rows. The model export checks every row against the pinned weights. A separate comparison with 1.0 returned identical token IDs and text embeddings for 111 descriptions, including Unicode and long inputs.
+- New visual index entries use a consistent 336-pixel preview request. A cached grid thumbnail is reused only if it was requested at that size. This keeps the choice of grid layout from changing the input to the model.
+- The Linux video viewer shows the cached tile while loading a frame up to 896 pixels across. FFmpeg limits frames to the original dimensions and passes thumbnails through memory. In a separate test of the sample clip, the median time to decode an 896-pixel frame fell from 184 to 143 ms. The old and new paths produced identical pixels at 224, 336, 512, 896 and 960 pixels. Each measurement used three JVM launches with an 80 MiB heap limit and five timed decodes per size after one warm-up.
 - Each stored image vector uses 576 bytes: 512 signed bytes and 16 floating-point scales. The upgrade test opened a real 1.0 database with 16 items, kept all 16 IDs and color masks, and skipped re-encoding those files. The largest change in similarity across the 111 descriptions was 0.00119. All 42 queries with results kept the same qualifying items and first match in this small fixture. Close scores can change order or cross a threshold in other libraries.
 - Linux uses Skia to decode JPEGs close to their display size, applying orientation and sRGB conversion. Decoding tests cover all eight EXIF orientations. The resized pixels can differ slightly from the old decoder. In a separate comparison of **fresh** indexes before and after the decoder change, 43 of 44 queries with results kept the same first match. This test includes randomized descriptions and measures consistency, not relevance to real users.
