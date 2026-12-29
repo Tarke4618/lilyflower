@@ -377,11 +377,16 @@ internal fun DestinationPanel(app: Gallery, move: Boolean) {
         if (list.isNotEmpty()) {
             var query by remember { mutableStateOf("") }
             if (list.size > 5) {
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                val search = remember { FocusRequester() }
+                OutlinedTextField(query, { query = it.take(512) },
+                    Modifier.fillMaxWidth().padding(vertical = 8.dp).focusRequester(search),
                     singleLine = true, label = { Text("Find an album") },
                     leadingIcon = { Icon(Lucide.Search, null, Modifier.size(20.dp)) },
                     trailingIcon = if (query.isEmpty()) null else ({
-                        Action(Lucide.X, "Clear album search") { query = "" }
+                        Action(Lucide.X, "Clear album search") {
+                            query = ""
+                            search.requestFocus()
+                        }
                     }))
             } else PanelLabel("Albums")
             val matches = remember(list, query) {

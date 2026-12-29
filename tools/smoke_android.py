@@ -386,6 +386,10 @@ def check_same_named_albums():
     tap("Boat.jpg")
     tap("Copy to album")
     tap("Find an album")
+    shell("input", "text", "MissingAlbum")
+    find("No matching albums")
+    tap("Clear album search")
+    # Clear should return keyboard focus without a second tap on the field.
     shell("input", "text", "2024")
     find("2024/Trips/Camera")
     capture("album-filter")

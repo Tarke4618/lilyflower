@@ -54,7 +54,10 @@ fun SearchHeader(app: Gallery, listing: Listing, space: Dp) {
                             input()
                         }
                         if (screen.query.isNotEmpty()) {
-                            Action(Lucide.X, "Clear query", size = 18.dp) { app.state = screen.copy(query = "") }
+                            Action(Lucide.X, "Clear query", size = 18.dp) {
+                                app.state = screen.copy(query = "")
+                                requester.requestFocus()
+                            }
                         }
                     }
                 },
