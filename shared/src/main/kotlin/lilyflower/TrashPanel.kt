@@ -62,7 +62,7 @@ internal fun TrashPanel(app: Gallery) {
                         }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         // These previews are only held by the visible rows.
-                        val preview by produceState<ImageBitmap?>(null, item.revision) {
+                        val preview by produceState<ImageBitmap?>(null, item) {
                             value = app.thumbnails.load(item, full = true, edge = 224)
                         }
                         Box(Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(ink.surfaceContainer),
@@ -73,8 +73,10 @@ internal fun TrashPanel(app: Gallery) {
                         }
                         Column(Modifier.weight(1f)) {
                             Text(item.name, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${item.album} · ${fileSize(item.bytes)}", style = type.bodySmall,
-                                color = ink.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // The live album list may no longer include this folder.
+                            val folder = if (item.folder.endsWith('/')) item.folder.dropLast(1) else item.album
+                            Text(fileCaption(folder, item.bytes, item), style = type.bodySmall,
+                                color = ink.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             entry.expires?.let {
                                 Text("Expires ${it.format(shortDate)}", style = type.bodySmall, color = ink.onSurfaceVariant)
                             }

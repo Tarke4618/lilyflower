@@ -204,6 +204,27 @@ class FileActionsTest {
         assertTrue(scores[1] > .19f && scores[1] > scores[0])
     }
 
+    @Test fun viewAlbumSkipsMissingOutputsAndDropsReplacedHighlights() = library { platform, root ->
+        platform.sampleFile("photo_124.jpg").copyTo(File(root, "boat.jpg"))
+        platform.sampleFile("photo_106.jpg").copyTo(File(root, "flower.jpg"))
+        val app = Gallery(platform, Access.Full, Preferences(platform))
+        app.load()
+        val originals = app.items.orEmpty().sortedBy { it.name }
+        val album = File(root, "Prints")
+        app.submit(FileTask(FileAction.Copy, originals, album.path))
+        app.execute(assertNotNull(app.task))
+        assertTrue(File(album, "boat.jpg").delete())
+        app.load()
+        app.followNotice(assertNotNull(app.notice))
+        val remaining = File(album, "flower.jpg")
+        assertEquals(setOf(remaining.toURI().toASCIIString()), app.highlights.keys)
+        assertEquals(Browser(Section.Albums, album.path), app.state)
+        platform.sampleFile("photo_124.jpg").copyTo(remaining, overwrite = true)
+        app.load()
+        assertTrue(app.highlights.isEmpty())
+        assertEquals(3, app.items?.size)
+    }
+
     @Test fun editedCopyCanBePreviewedAndOldLinksExpireOnRefresh() = library { platform, root ->
         platform.sampleFile("photo_124.jpg").copyTo(File(root, "boat.jpg"))
         val app = Gallery(platform, Access.Full, Preferences(platform))

@@ -87,6 +87,13 @@ internal fun ActionStrip(app: Gallery, files: List<Media>, viewer: Boolean) {
     }
 }
 
+/** Keep a size and its unit together when a long album path wraps. */
+internal fun fileCaption(location: String, bytes: Long, item: Media? = null): String {
+    val duration = if (item?.video == true) " · ${runtime(item.duration)}" else ""
+    val size = fileSize(bytes).replace(' ', '\u00a0')
+    return "$location$duration · $size"
+}
+
 @Composable
 private fun Summary(app: Gallery) {
     val files = app.targets
@@ -114,8 +121,8 @@ private fun Summary(app: Gallery) {
                     else -> "Multiple albums"
                 }
             }
-            Text("$location  ·  ${fileSize(total)}", style = type.bodySmall, color = ink.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(fileCaption(location, total, files.singleOrNull()), style = type.bodySmall,
+                color = ink.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (files.size == 1 && first.uri in app.favorites) {
             Box(Modifier.semantics { contentDescription = "Favorite" }) { FilledHeart(18.dp, ink.primary) }
@@ -251,9 +258,7 @@ private fun ReviewDeletion(
                 Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, file, 224) }
                 Column(Modifier.weight(1f)) {
                     Text(file.name, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val duration = if (file.video) " · ${runtime(file.duration)}" else ""
-                    val size = fileSize(file.bytes).replace(' ', '\u00a0')
-                    Text("${app.albumLabel(file)}$duration · $size", color = ink.onSurfaceVariant,
+                    Text(fileCaption(app.albumLabel(file), file.bytes, file), color = ink.onSurfaceVariant,
                         style = type.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 if (file.uri in favorites) {
