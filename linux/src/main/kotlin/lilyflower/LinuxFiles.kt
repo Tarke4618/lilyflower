@@ -57,6 +57,8 @@ private class Destination(val path: Path) {
 internal class LinuxFiles(
     private val folder: () -> File?, private val owner: () -> Window?, private val reader: FileMedia,
 ) : MediaActions {
+    // ImageIO fallbacks can hold a full source bitmap on the JVM heap.
+    override val editEdge = maxEditEdge(Runtime.getRuntime().maxMemory(), nativeBitmaps = false)
     override val trash = true
 
     override suspend fun openDesktopTrash(): Boolean = try {
@@ -224,7 +226,7 @@ internal class LinuxFiles(
     private fun saveEdit(item: Media, edit: PhotoEdit, temp: Path) {
         val source = checkNotNull(reader.decode(item, editEdge))
         // Neither bitmap is shared with the viewer or thumbnail cache.
-        val edited = source.asSkiaBitmap().use { edit.render(source) }
+        val edited = source.asSkiaBitmap().use { edit.render(source, editEdge) }
         edited.asSkiaBitmap().use { bitmap ->
             val format = if (item.editJpeg) EncodedImageFormat.JPEG else EncodedImageFormat.PNG
             Image.makeFromBitmap(bitmap.setImmutable()).use { output ->

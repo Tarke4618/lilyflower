@@ -9,9 +9,13 @@ import androidx.compose.ui.unit.IntRect
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** Limit export memory independently of the grid cache. Source and output
- * bitmaps coexist during the transform, including on legacy Android devices. */
-internal val editEdge = (sqrt(Runtime.getRuntime().maxMemory() / 24.0).toInt() / 256 * 256).coerceIn(768, 4096)
+/** Budget for the decoder, source and result together. On Android 8+ bitmap
+ * pixels live outside the managed heap. A small ART heap should still allow
+ * the viewer's first decode size (two square ARGB buffers use 12.5 MiB). */
+internal fun maxEditEdge(heapBytes: Long, nativeBitmaps: Boolean): Int {
+    val budget = sqrt(heapBytes / 24.0).toInt() / 256 * 256
+    return budget.coerceIn(if (nativeBitmaps) VIEWER_EDGE else 768, 4096)
+}
 
 enum class Crop(val title: String, val ratio: Float) {
     Original("Original", 0f), Square("1:1", 1f), Portrait("4:5", .8f), Landscape("4:3", 4f / 3), Wide("16:9", 16f / 9)
@@ -66,9 +70,9 @@ data class PhotoEdit(
         }
     }
 
-    fun render(source: ImageBitmap): ImageBitmap {
+    fun render(source: ImageBitmap, maxEdge: Int): ImageBitmap {
         val bounds = bounds(source)
-        val scale = minOf(1f, editEdge.toFloat() / maxOf(bounds.width, bounds.height))
+        val scale = minOf(1f, maxEdge.toFloat() / maxOf(bounds.width, bounds.height))
         val target = ImageBitmap(
             (bounds.width * scale).roundToInt().coerceAtLeast(1),
             (bounds.height * scale).roundToInt().coerceAtLeast(1),

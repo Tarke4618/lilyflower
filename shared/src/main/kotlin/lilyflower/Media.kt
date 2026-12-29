@@ -176,6 +176,7 @@ fun Platform.samples(): List<Media> = samples.mapIndexed { i, (id, album) -> sam
 
 // A 3:2 image at this size supplies a 224 px square crop to TinyCLIP.
 internal const val INDEX_EDGE = 336
+internal const val VIEWER_EDGE = 1280
 
 /** Decodes are bounded independently from the one-at-a-time ML worker. */
 class Thumbnails(private val platform: Platform) {

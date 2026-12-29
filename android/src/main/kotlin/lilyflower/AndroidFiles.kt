@@ -42,6 +42,7 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
             add(Columns._ID)
         }
     }.toTypedArray()
+    override val editEdge = maxEditEdge(Runtime.getRuntime().maxMemory(), nativeBitmaps = Build.VERSION.SDK_INT >= 26)
     override val trash = Build.VERSION.SDK_INT >= 30
     override val canRestore = trash
     override val deleteNeedsFolder get() = Build.VERSION.SDK_INT == 29
@@ -346,7 +347,7 @@ internal class AndroidFiles(private val activity: MainActivity, private val plat
     private fun saveEdit(item: Media, edit: PhotoEdit, stream: OutputStream) {
         val source = checkNotNull(platform.decode(item, editEdge, full = true))
         val result = try {
-            edit.render(source).asAndroidBitmap()
+            edit.render(source, editEdge).asAndroidBitmap()
         } finally {
             source.asAndroidBitmap().recycle()
         }

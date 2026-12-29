@@ -106,6 +106,7 @@ internal fun EditPanel(app: Gallery) {
         Text("${(edit.zoom * 100).roundToInt()}%", style = type.labelMedium)
     }
     val format = if (item.editJpeg) "JPEG" else "PNG"
+    val editEdge = app.platform.actions.editEdge
     val destination = when {
         !app.platform.desktop -> "in DCIM/Lilyflower"
         item.sample -> "in a folder you choose"

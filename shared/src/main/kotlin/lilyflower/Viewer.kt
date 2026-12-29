@@ -159,7 +159,7 @@ private fun Preview(
     val edge = when {
         !interactive || viewport == IntSize.Zero -> 0
         fullSize -> 2880
-        maxOf(viewport.width, viewport.height) <= 1280 -> 1280
+        maxOf(viewport.width, viewport.height) <= VIEWER_EDGE -> VIEWER_EDGE
         maxOf(viewport.width, viewport.height) <= 1920 -> 1920
         else -> 2880
     }

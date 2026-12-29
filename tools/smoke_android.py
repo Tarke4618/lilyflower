@@ -164,6 +164,23 @@ def verify_file(path, source):
     assert actual == Path("shared/sample", source).read_bytes(), f"Incorrect file: {path}"
 
 
+def jpeg_size(data):
+    """Read the frame size from the exported JPEG independently of MediaStore."""
+    assert data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9"), "Incomplete JPEG"
+    offset = 2
+    while offset + 4 <= len(data):
+        marker, length = struct.unpack_from(">HH", data, offset)
+        assert marker >= 0xff00 and length >= 2 and offset + 2 + length <= len(data)
+        if marker in (0xffc0, 0xffc2):  # Baseline or progressive frame
+            assert length >= 8
+            height, width = struct.unpack_from(">HH", data, offset + 5)
+            return width, height
+        if marker == 0xffda:  # Start of scan
+            break
+        offset += length + 2
+    raise AssertionError("Missing JPEG frame")
+
+
 def check_actions(sdk, receiver):
     tap("Select")
     find("Select items")
@@ -304,10 +321,16 @@ def check_actions(sdk, receiver):
     tap("View")
     tap("Details")
     find("IMG_0001-edited.jpg")
+    verify_file("LilyTest/IMG_0001.jpg", "photo_1025.jpg")
+    exported = subprocess.check_output(
+        ["adb", "exec-out", "cat", "/sdcard/DCIM/Lilyflower/IMG_0001-edited.jpg"], timeout=15,
+    )
+    (OUT / "export.jpg").write_bytes(exported)
+    size = jpeg_size(exported)
+    print("Saved JPEG dimensions:", size, flush=True)
+    assert size == (853, 853), f"Unexpected square crop: {size}"
     find("853 × 853")
     capture("edited")
-    verify_file("LilyTest/IMG_0001.jpg", "photo_1025.jpg")
-    shell("test -s /sdcard/DCIM/Lilyflower/IMG_0001-edited.jpg")
     tap("Dismiss")
     tap("Close viewer")
 
@@ -408,6 +431,7 @@ def smoke(apk, receiver=None):
     assert not shell("pm", "list", "packages", PACKAGE), "Use a fresh device"
     sdk = int(shell("getprop", "ro.build.version.sdk"))
     print(f"Testing Android API {sdk}", flush=True)
+    print("Heap growth limit:", shell("getprop", "dalvik.vm.heapgrowthlimit"), flush=True)
     # Stage the large APK locally on older images. A streaming install can
     # stall while the Android 7 package manager is still finishing first boot.
     options = ("--no-streaming",) if sdk <= 28 else ()

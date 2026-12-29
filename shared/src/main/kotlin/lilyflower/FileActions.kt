@@ -48,6 +48,7 @@ class CopiedFile(val source: Media, val uri: String, val changeToken: Any)
 data class TrashedMedia(val file: Media, val expires: LocalDate?)
 
 interface MediaActions {
+    val editEdge: Int
     val trash: Boolean
     val canRestore: Boolean get() = false
     val deleteNeedsFolder: Boolean get() = false

@@ -512,6 +512,27 @@ class FileActionsTest {
         assertContentEquals(before, File(root, first.name).readBytes())
     }
 
+    @Test fun nativeBitmapEditsKeepViewerResolutionOnSmallManagedHeaps() = library { platform, _ ->
+        val heap = 16L shl 20
+        val native = maxEditEdge(heap, nativeBitmaps = true)
+        val managed = maxEditEdge(heap, nativeBitmaps = false)
+        assertEquals(768, managed)
+        assertEquals(1280, native)
+        for (offHeap in listOf(false, true)) {
+            assertEquals(1536, maxEditEdge(64L shl 20, offHeap))
+            assertEquals(4096, maxEditEdge(512L shl 20, offHeap))
+        }
+        val photo = platform.sampleItem(1025)
+        val source = assertNotNull(platform.decode(photo, native, full = true))
+        val edit = PhotoEdit(crop = Crop.Square).rotate().flip()
+        val square = edit.render(source, native)
+        assertEquals(853 to 853, square.width to square.height)
+        val limited = edit.render(source, managed)
+        assertEquals(768 to 768, limited.width to limited.height)
+        val zoomed = edit.copy(zoom = 4f).render(source, native)
+        assertEquals(213 to 213, zoomed.width to zoomed.height)
+    }
+
     @Test fun unsafeNamesLinksAndUnapprovedPathsAreRejected() = library { platform, root ->
         for (name in listOf("", ".", ".hidden", "..", "../here", "a/b", "a\\b", "\u0000", " bad", "bad.", "é".repeat(128))) {
             assertFalse(validName(name), name)
