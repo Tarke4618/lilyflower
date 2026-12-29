@@ -102,19 +102,52 @@ data class Album(val title: String, val folder: String, val covers: List<Media>,
     val cover get() = covers.first()
 }
 
+/** One directory per library snapshot. The timeline, sidebar and destination
+ * picker share its counts and covers. No bitmaps are retained here. */
+internal class AlbumIndex(newestFirst: List<Media>) {
+    val recent: List<Album>
+    val videoCount: Int
+    val parents: Map<String, String>
+
+    init {
+        class Folder {
+            val covers = ArrayList<Media>(3)
+            var count = 0
+        }
+        val folders = linkedMapOf<String, Folder>()
+        var videos = 0
+        for (item in newestFirst) {
+            if (item.video) videos++
+            val folder = folders.getOrPut(item.folder) { Folder() }
+            if (++folder.count <= 3) folder.covers.add(item)
+        }
+        videoCount = videos
+        recent = folders.map { (path, f) -> Album(f.covers.first().album, path, f.covers, f.count) }
+        parents = albumParents(recent)
+    }
+
+    // Only pay for alphabetic order if the user opens Copy or Move.
+    private val byName by lazy { recent.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }) }
+
+    fun destinations(files: List<Media>, move: Boolean, actions: MediaActions): List<Album> {
+        val photos = files.any { !it.video }
+        val videos = files.any { it.video }
+        val sources = if (move) files.mapTo(HashSet()) { it.folder } else emptySet()
+        return byName.filter { it.folder !in sources && actions.acceptsAlbum(it.folder, photos, videos) }
+    }
+}
+
 /** Two "Camera" folders need a visible distinction before a move or deletion.
  * Remove only whole directories common to the group, keeping the first part
  * that differs even when the immediate parent names also match. */
-internal fun albumParents(files: List<Media>): Map<String, String> {
-    val folders = HashMap<String, String>()
-    for (file in files) folders.putIfAbsent(file.folder, file.album)
+private fun albumParents(albums: List<Album>): Map<String, String> {
     val parents = mutableMapOf<String, String>()
-    for (group in folders.keys.groupBy { folders.getValue(it).lowercase() }.values) {
+    for (group in albums.groupBy { it.title.lowercase() }.values) {
         if (group.size == 1) continue
-        val paths = group.map { it.trimEnd('/').substringBeforeLast('/', "") }
+        val paths = group.map { it.folder.trimEnd('/').substringBeforeLast('/', "") }
         val common = paths.reduce { a, b -> a.commonPrefixWith(b) }.substringBeforeLast('/', "")
-        for ((i, folder) in group.withIndex()) {
-            parents[folder] = paths[i].removePrefix("$common/").ifEmpty { "/" }
+        for ((i, album) in group.withIndex()) {
+            parents[album.folder] = paths[i].removePrefix("$common/").ifEmpty { "/" }
         }
     }
     return parents
@@ -129,26 +162,8 @@ internal fun Media.folderHint(parent: String?): String {
     return if (parentStart > 0) "…${path.substring(parentStart)}" else folder
 }
 
-/** Keep at most three previews per album, regardless of library size. */
-fun albums(items: List<Media>): List<Album> {
-    class Folder {
-        val covers = ArrayList<Media>(3)
-        var count = 0
-    }
-    val folders = linkedMapOf<String, Folder>()
-    for (item in items) {
-        val folder = folders.getOrPut(item.folder) { Folder() }
-        folder.count++
-        val covers = folder.covers
-        val pos = covers.indexOfFirst { it.time < item.time }
-        if (pos >= 0) {
-            if (covers.size == 3) covers.removeAt(2)
-            covers.add(pos, item)
-        } else if (covers.size < 3) covers.add(item)
-    }
-    return folders.map { (path, f) -> Album(f.covers.first().album, path, f.covers, f.count) }
-        .sortedByDescending { it.cover.time }
-}
+/** For arbitrary filtered or reordered input. The full library is already sorted. */
+fun albums(items: List<Media>): List<Album> = AlbumIndex(items.sortedByDescending { it.time }).recent
 
 data class DayGroup(val day: LocalDate?, val start: Int, val size: Int)
 

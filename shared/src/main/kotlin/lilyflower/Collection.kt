@@ -161,16 +161,16 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean, wide: Bool
 private fun Sidebar(app: Gallery, exitSample: () -> Unit) {
     val files = app.items
     val favorites = app.favorites
-    val counts by produceState<Map<Section, Int>>(emptyMap(), files, favorites) {
-        value = withContext(Dispatchers.Default) {
-            if (files == null) return@withContext emptyMap()
-            val videos = files.count { it.video }
-            mapOf(
-                Section.Photos to files.size - videos, Section.Videos to videos,
-                Section.Albums to files.mapTo(HashSet()) { it.folder }.size,
-                Section.Favorites to files.count { it.uri in favorites },
-            )
-        }
+    val albums = app.albumIndex
+    val favoriteCount by produceState(0, albums, favorites) {
+        value = if (files == null || favorites.isEmpty()) 0 else
+            withContext(Dispatchers.Default) { files.count { it.uri in favorites } }
+    }
+    val counts = remember(albums, favoriteCount) {
+        if (files == null) emptyMap() else mapOf(
+            Section.Photos to files.size - albums.videoCount, Section.Videos to albums.videoCount,
+            Section.Albums to albums.recent.size, Section.Favorites to favoriteCount,
+        )
     }
     Column(Modifier.width(222.dp).fillMaxHeight().background(ink.surfaceContainer.copy(alpha = .68f))
         .padding(horizontal = 16.dp, vertical = 24.dp).verticalScroll(rememberScrollState())) {
@@ -244,8 +244,8 @@ private fun BottomTabs(app: Gallery) {
 @Composable
 private fun Header(app: Gallery, wide: Boolean, space: Dp, canSelect: Boolean, exitSample: () -> Unit) {
     val album = app.state.album
-    val files = app.items
-    val title = remember(files, album) { album?.let { files?.find { it.folder == album }?.album } }
+    val index = app.albumIndex
+    val title = remember(index, album) { album?.let { index.recent.find { it.folder == album }?.title } }
         ?: app.state.section.label
     Column(Modifier.fillMaxWidth().padding(horizontal = space)) {
         Row(Modifier.fillMaxWidth().padding(top = if (wide) 24.dp else 10.dp, bottom = if (wide) 10.dp else 8.dp),

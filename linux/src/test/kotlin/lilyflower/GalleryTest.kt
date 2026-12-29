@@ -28,15 +28,54 @@ class GalleryTest {
         val old = pic.copy(folder = "/home/alex/Pictures/2024/Trips/Camera")
         val recent = pic.copy(folder = "/home/alex/Pictures/2025/Trips/Camera")
         val single = clip.copy(folder = "/home/alex/Pictures/Clips/Vacation")
-        val labels = albumParents(listOf(old, recent, single, old.copy(name = "another.jpg")))
+        val labels = AlbumIndex(listOf(old, recent, old.copy(name = "another.jpg"), single)).parents
         assertEquals(mapOf(old.folder to "2024/Trips", recent.folder to "2025/Trips"), labels)
         assertEquals("2024/Trips/Camera", old.folderHint(labels[old.folder]))
         assertEquals("…/Clips/Vacation", single.folderHint(null))
         val dcim = pic.copy(folder = "DCIM/Camera/")
         val pictures = pic.copy(folder = "Pictures/Camera/")
-        assertEquals(mapOf(dcim.folder to "DCIM", pictures.folder to "Pictures"), albumParents(listOf(dcim, pictures)))
+        assertEquals(mapOf(dcim.folder to "DCIM", pictures.folder to "Pictures"), AlbumIndex(listOf(dcim, pictures)).parents)
         assertEquals(dcim.folder, dcim.folderHint(null))
-        assertTrue(albumParents(listOf(pic, pic, clip)).isEmpty())
+        assertTrue(AlbumIndex(listOf(pic, pic, clip)).parents.isEmpty())
+    }
+
+    @Test fun albumPickerUsesTheLatestCoversAndOnlyCompatibleDestinations() {
+        val old = pic.copy(uri = "file:/old", folder = "DCIM/2024/Camera/", time = noon - 200)
+        val recent = pic.copy(folder = "DCIM/2025/Camera/")
+        val photoAlbum = pic.copy(album = "Art", folder = "Pictures/Art/")
+        val videoAlbum = clip.copy(album = "Vacation", folder = "Movies/Vacation/")
+        val both = clip.copy(album = "trips", folder = "DCIM/trips/")
+        val media = listOf(recent, photoAlbum, old, videoAlbum, both) +
+            (1..1000).map { clip.copy(uri = "file:/$it", album = "Camera", folder = recent.folder) }
+        val index = AlbumIndex(media)
+        assertEquals(1002, index.videoCount)
+        assertEquals(5, index.recent.size)
+        val camera = index.recent.first()
+        assertEquals(1001, camera.count)
+        assertEquals(listOf(recent, media[5], media[6]), camera.covers)
+        assertEquals("2025", index.parents[recent.folder])
+        assertEquals("2024", index.parents[old.folder])
+
+        val tmp = Files.createTempDirectory("lilyflower-picker").toFile()
+        try {
+            val actions = object : MediaActions by LinuxPlatform(data = tmp).actions {
+                override fun acceptsAlbum(folder: String, photos: Boolean, videos: Boolean) = when {
+                    folder.startsWith("Movies/") -> !photos
+                    folder.startsWith("Pictures/") -> !videos
+                    else -> true
+                }
+            }
+            fun choices(vararg items: Media, move: Boolean = false) =
+                index.destinations(items.toList(), move, actions).map { it.cover }
+            assertEquals(listOf(photoAlbum, recent, old, both), choices(recent))
+            assertEquals(listOf(recent, old, both, videoAlbum), choices(both))
+            assertEquals(listOf(recent, old, both), choices(recent, both))
+            assertEquals(listOf(old), choices(recent, both, move = true))
+            assertTrue(choices(old, recent, both, move = true).isEmpty())
+            assertEquals(listOf(photoAlbum, recent, both), choices(old, move = true))
+        } finally {
+            tmp.deleteRecursively()
+        }
     }
 
     @Test fun combinesVisualRankingWithExactFilters() {
@@ -85,11 +124,15 @@ class GalleryTest {
             }
             val gallery = Gallery(platform, Access.Full, Preferences(platform))
             gallery.load()
+            val index = gallery.albumIndex
+            assertEquals(albums(files), index.recent)
             gallery.load()
             assertEquals(1, scans)
+            assertSame(index, gallery.albumIndex)
             gallery.refreshLibrary()
             gallery.load()
             assertEquals(2, scans)
+            assertSame(index, gallery.albumIndex)
             stamp = 2
             gallery.load()
             assertEquals(3, scans)
@@ -180,6 +223,8 @@ class GalleryTest {
             gallery.load()
             val both = gallery.items.orEmpty()
             assertEquals(2, both.size)
+            val albumsBefore = gallery.albumIndex
+            assertEquals(2, albumsBefore.recent.single().count)
             val original = both.single { it.name == removed.name }
             gallery.visit(Browser(Section.Albums, original.folder))
             gallery.selected = both.map { it.uri }.toSet()
@@ -192,6 +237,9 @@ class GalleryTest {
             assertTrue(gallery.targets.isEmpty())
             assertNull(gallery.panel)
             assertEquals(setOf(kept.toURI().toASCIIString()), gallery.selected)
+            assertNotSame(albumsBefore, gallery.albumIndex)
+            assertEquals(kept.name, gallery.albumIndex.recent.single().cover.name)
+            assertEquals(1, gallery.albumIndex.recent.single().count)
             val reopened = Gallery(platform, Access.Full, Preferences(platform))
             reopened.load()
             val favorites = results(reopened.items.orEmpty(), Browser(Section.Favorites), Order.Recent, reopened.favorites)
@@ -201,6 +249,7 @@ class GalleryTest {
             assertEquals(Browser(Section.Albums), gallery.state)
             assertTrue(gallery.selected.isEmpty())
             assertTrue(gallery.items.orEmpty().isEmpty())
+            assertTrue(gallery.albumIndex.recent.isEmpty())
         } finally {
             tmp.deleteRecursively()
         }

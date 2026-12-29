@@ -33,6 +33,14 @@ The scan uses eight copies of the same 1.0 sample directory for both builds. Eac
 
 In a separate graphical test, the first photos appeared in **1.55 s**, down from **2.17 s**. Three seconds after the photos appeared, resident memory was **212 MiB**, down from **334 MiB**. Peak resident memory up to that point fell from 338 to 247 MiB. These are medians of five alternating launches of each distribution’s `bin/lilyflower --sample` under Xvfb with software rendering. A screenshot threshold detected when photos filled part of the 1160 × 790 window. Memory came from `VmRSS` and `VmHWM` in `/proc`. Android performance was not measured in this test.
 
+### Choosing an album
+
+Albums, the sidebar and the Copy and Move dialogs share folder counts and up to three cover references per folder. The first time you pick a destination, Lilyflower sorts the folders by name. It reuses that order until the library changes.
+
+With **50,000 items in 500 folders**, preparing the first Copy list fell from **21.2 ms to 3.0 ms** compared with the previous 1.0.1 build. Subsequent lists took 0.13 ms, down from 4.09 ms, and allocated 22 KiB per call, down from 2,092 KiB. Building the folder data during a changed scan took 1.96 ms instead of 1.81 ms and allocated 186 KiB instead of 125 KiB. Unchanged scans keep the existing data.
+
+This Linux test used five alternating launches per build on OpenJDK 17 with a 128 MiB heap limit. The synthetic library contained 50 folders named `Camera` in different paths. The test selected ten items including photos and videos, checked counts, covers, parent labels and destination order, and checked that Move omitted source folders. Repeat timings and thread allocations are medians of 21 calls after three warm-ups, then medians across launches. They exclude rendering and disk access.
+
 ### Moving an album
 
 A separate Linux test compared two 1.0.1 builds to isolate the metadata cache change. Each run scanned eight copies of the 16-item sample album, renamed their parent directory on the same filesystem, then scanned again. The median rescan across five runs fell from **252 ms to 8.7 ms**. The earlier cache stored each path and ran `ffprobe` again for all eight videos. The new cache used file identities, avoided all eight repeat probes and occupied 8,548 bytes, down from 23,160 bytes for these paths. The gallery still checked that all 128 files were present and readable.

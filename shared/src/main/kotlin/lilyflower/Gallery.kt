@@ -53,8 +53,9 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     val messages = SnackbarHostState()
     var items by mutableStateOf<List<Media>?>(null, referentialEqualityPolicy())
         private set
-    internal var parents by mutableStateOf(emptyMap<String, String>())
+    internal var albumIndex by mutableStateOf(AlbumIndex(emptyList()))
         private set
+    internal val parents get() = albumIndex.parents
     internal fun albumLabel(file: Media) = parents[file.folder]?.let(file::folderHint) ?: file.album
     var loading by mutableStateOf(false)
         private set
@@ -419,7 +420,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
 
     private class Scan(
         val items: List<Media>, val available: Map<String, Media>?,
-        val parents: Map<String, String>, val copyKeys: String, val view: Notice.View?,
+        val albums: AlbumIndex, val copyKeys: String, val view: Notice.View?,
     )
 
     suspend fun load() {
@@ -445,7 +446,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                 if (previous == snapshot) null else {
                     val available = previous?.let { snapshot.associateBy(Media::uri) }
                     val reuse = if (prefs.visual) verifiedCopyKeys(copied, available) else ""
-                    Scan(snapshot, available, albumParents(snapshot), reuse, pending?.resolve(available, copied))
+                    Scan(snapshot, available, AlbumIndex(snapshot), reuse, pending?.resolve(available, copied))
                 }
             }
             // A scan begun before a file operation cannot resolve its result.
@@ -471,9 +472,11 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
                     if (view != null && view.files.any { (uri, item) -> available[uri] != item }) notice = null
                     thumbnails.retain(available)
                 }
-                if (state.album != null && snapshot.none { it.folder == state.album }) visit(Browser(Section.Albums))
+                if (state.album != null && update.albums.recent.none { it.folder == state.album }) {
+                    visit(Browser(Section.Albums))
+                }
                 indexed = null
-                parents = update.parents
+                albumIndex = update.albums
                 copyKeys = update.copyKeys
                 items = snapshot
             }
@@ -488,7 +491,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             selected = emptySet()
             panel = null
             items = null
-            parents = emptyMap()
+            albumIndex = AlbumIndex(emptyList())
             copies = emptyList()
             copyKeys = ""
             stamp = null
@@ -602,10 +605,16 @@ private fun listingFor(
     )
 }
 
+private val albumsHome = Browser(Section.Albums)
+
 @Composable
 fun rememberListing(app: Gallery, active: Boolean): Listing {
     val screen = app.state
     val files = app.items.orEmpty()
+    if (screen == albumsHome) {
+        val index = app.albumIndex
+        return remember(index) { Listing(files, busy = false, folders = index.recent) }
+    }
     val order = app.prefs.order
     val query = remember(screen.query) { Query(screen.query) }
     val favorite = if (screen.section == Section.Favorites || query.favorites || screen.filters.favorites)

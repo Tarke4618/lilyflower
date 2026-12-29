@@ -46,7 +46,7 @@ def tap_bounds(bounds):
     shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
-def find(label, timeout=30, *, consent=False, album_access=None, decline=False):
+def find(label, timeout=30, *, consent=False, album_access=None, decline=False, editor=False, focused=False):
     deadline = time.monotonic() + timeout
     seen = []
     restarted_launcher = False
@@ -64,6 +64,16 @@ def find(label, timeout=30, *, consent=False, album_access=None, decline=False):
         seen = []
         close_launcher = None
         for node in nodes:
+            # Compose can expose the floating label separately from the input.
+            # Address the editable control on the named screen and check focus
+            # before injecting hardware keystrokes into the emulator.
+            if editor and label in xml and node.get("package") == PACKAGE and \
+                    node.get("class") == "android.widget.EditText" and node.get("enabled") == "true" and \
+                    (not focused or node.get("focused") == "true"):
+                bounds = [int(v) for v in re.findall(r"\d+", node.get("bounds"))]
+                if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
+                    print(f"Editor: {label}, focused={node.get('focused')}, bounds={bounds}", flush=True)
+                    return bounds
             if decline and node.get("package") in (
                 "com.android.providers.media.module", "com.google.android.providers.media.module",
             ) and node.get("resource-id", "").endswith(":id/button2"):
@@ -105,7 +115,7 @@ def find(label, timeout=30, *, consent=False, album_access=None, decline=False):
                 # A MediaStore confirmation includes the same filename as
                 # the gallery. Wait until we're back in the app to match it.
                 in_gallery = not (consent or album_access) or node.get("package") == PACKAGE
-                if not decline and in_gallery and (text == label or text.startswith(label + ",")):
+                if not editor and not decline and in_gallery and (text == label or text.startswith(label + ",")):
                     print(f"Found: {text}", flush=True)
                     return [int(v) for v in re.findall(r"\d+", node.get("bounds"))]
                 if text == "Close app" and node.get("package") == "android":
@@ -382,6 +392,11 @@ def check_actions(sdk, receiver):
             verify_file(f"Highlights/{name}", source)
 
 
+def focus_album_search():
+    tap_bounds(find("Find an album", editor=True))
+    find("Copy to album", editor=True, focused=True)
+
+
 def check_same_named_albums():
     """Exercise the picker with identical folder names and immediate parents."""
     shell("am", "force-stop", PACKAGE)
@@ -408,9 +423,12 @@ def check_same_named_albums():
     find("Select items")
     tap("Boat.jpg")
     tap("Copy to album")
-    tap("Find an album")
+    find("Find an album")
+    capture("album-picker")
+    focus_album_search()
     shell("input", "text", "MissingAlbum")
     find("No matching albums")
+    capture("album-empty")
     tap("Clear album search")
     # Clear should return keyboard focus without a second tap on the field.
     shell("input", "text", "2024")
@@ -419,10 +437,31 @@ def check_same_named_albums():
     tap("2024/Trips/Camera")
     tap("View album")
     find("2024/Trips")
+    capture("album-destination")
     find("Boat.jpg")
     find("Coast.jpg")
     for year in ("2024", "2025"):
         verify_file(f"{root}/{year}/Trips/Camera/Boat.jpg", "photo_124.jpg")
+    verify_file(f"{root}/2024/Trips/Camera/Coast.jpg", "photo_108.jpg")
+
+    # A failed search can prefill a new album. Only the final Copy button
+    # should create it, and both existing files must remain intact.
+    shell("test ! -e /sdcard/DCIM/Weekend")
+    hold("Boat.jpg")
+    tap("Copy to album")
+    focus_album_search()
+    shell("input", "text", "Weekend")
+    tap("Create “Weekend”")
+    find("Create a folder in DCIM.")
+    find("Weekend")
+    capture("album-create")
+    shell("test ! -e /sdcard/DCIM/Weekend")
+    tap("Copy")
+    tap("View album")
+    find("Weekend")
+    find("Boat.jpg")
+    verify_file("Weekend/Boat.jpg", "photo_124.jpg")
+    verify_file(f"{root}/2024/Trips/Camera/Boat.jpg", "photo_124.jpg")
     verify_file(f"{root}/2024/Trips/Camera/Coast.jpg", "photo_108.jpg")
 
 
@@ -570,6 +609,7 @@ if __name__ == "__main__":
         smoke(*sys.argv[1:])
     except Exception:
         capture("failure")
+        subprocess.run(["adb", "pull", "/sdcard/lily-test.xml", str(OUT / "failure.xml")], timeout=15)
         (OUT / "logcat.txt").write_text(adb("logcat", "-d", "-t", "1200"))
         (OUT / "crash.txt").write_text(adb("logcat", "-d", "-b", "crash"))
         raise

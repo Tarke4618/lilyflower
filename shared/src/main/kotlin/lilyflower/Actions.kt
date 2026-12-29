@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -298,8 +299,11 @@ internal fun DeletePanel(app: Gallery) {
 }
 
 @Composable
-private fun NameEntry(app: Gallery, current: String = "", suffix: String = "", button: String, submit: (String) -> Unit) {
-    var text by remember { mutableStateOf(TextFieldValue(current, TextRange(0, current.length))) }
+private fun NameEntry(
+    app: Gallery, current: String = "", suffix: String = "", button: String,
+    initial: String = current, submit: (String) -> Unit,
+) {
+    var text by remember(initial) { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
     val name = text.text.trim()
     val error = when {
         name.isEmpty() -> null
@@ -339,19 +343,19 @@ internal fun DestinationPanel(app: Gallery, move: Boolean) {
     val actions = app.platform.actions
     val operation = if (move) FileAction.Move else FileAction.Copy
     val title = if (app.sample) "Save a copy" else "${operation.verb} to album"
-    var creating by remember { mutableStateOf(false) }
+    var newAlbum by remember { mutableStateOf<String?>(null) }
     fun submit(path: String) = app.submit(FileTask(operation, files, path))
-    PanelTitle(if (creating) "New album" else title, app)
+    PanelTitle(if (newAlbum != null) "New album" else title, app)
     Summary(app)
-    if (creating) {
+    newAlbum?.let { initial ->
         Text(if (app.platform.desktop) "Create a folder in your library." else "Create a folder in DCIM.",
             style = type.bodySmall, color = ink.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
-        NameEntry(app, button = operation.verb) { name -> actions.newAlbum(name)?.let(::submit) }
+        NameEntry(app, button = operation.verb, initial = initial) { name -> actions.newAlbum(name)?.let(::submit) }
         return
     }
     if (!app.sample || !app.platform.desktop) {
-        Setting(Lucide.FolderPlus, "New album") { creating = true }
+        Setting(Lucide.FolderPlus, "New album") { newAlbum = "" }
     }
     if (app.platform.desktop && !move) {
         Setting(Lucide.FolderOpen, "Choose folder") { actions.chooseFolder()?.let(::submit) }
@@ -362,58 +366,66 @@ internal fun DestinationPanel(app: Gallery, move: Boolean) {
         }
         return
     }
-    val library = app.items
-    val destinations by produceState<List<Album>?>(null, library, files, move) {
-        value = withContext(Dispatchers.Default) {
-            val photos = files.any { !it.video }
-            val videos = files.any { it.video }
-            val sources = if (move) files.mapTo(HashSet()) { it.folder } else emptySet()
-            albums(library.orEmpty()).filter {
-                it.folder !in sources && actions.acceptsAlbum(it.folder, photos, videos)
-            }.sortedBy { it.title.lowercase() }
+    val index = app.albumIndex
+    // Size the sheet from the known album count, even while a large selection
+    // is being checked. The field must not move under a tap or lose focus.
+    val searchable = index.recent.size > 5
+    val destinations = if (!searchable && files.size <= 64) {
+        remember(index, files, move) { index.destinations(files, move, actions) }
+    } else key(index) {
+        produceState<List<Album>?>(null, files, move) {
+            value = withContext(Dispatchers.Default) { index.destinations(files, move, actions) }
+        }.value
+    }
+    var query by remember { mutableStateOf("") }
+    if (searchable) {
+        val search = remember { FocusRequester() }
+        val focus = LocalFocusManager.current
+        OutlinedTextField(query, { query = it.take(512) },
+            Modifier.fillMaxWidth().padding(vertical = 8.dp).focusRequester(search),
+            singleLine = true, label = { Text("Find an album") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+            leadingIcon = { Icon(Lucide.Search, null, Modifier.size(20.dp)) },
+            trailingIcon = if (query.isEmpty()) null else ({
+                Action(Lucide.X, "Clear album search") {
+                    query = ""
+                    search.requestFocus()
+                }
+            }))
+    } else if (!destinations.isNullOrEmpty()) PanelLabel("Albums")
+    val term = query.trim()
+    val matches = remember(destinations, searchable, term) {
+        if (term.isEmpty() || !searchable) destinations else destinations?.filter {
+            it.title.contains(term, ignoreCase = true) || it.folder.contains(term, ignoreCase = true)
         }
     }
-    destinations?.let { list ->
-        if (list.isNotEmpty()) {
-            var query by remember { mutableStateOf("") }
-            if (list.size > 5) {
-                val search = remember { FocusRequester() }
-                OutlinedTextField(query, { query = it.take(512) },
-                    Modifier.fillMaxWidth().padding(vertical = 8.dp).focusRequester(search),
-                    singleLine = true, label = { Text("Find an album") },
-                    leadingIcon = { Icon(Lucide.Search, null, Modifier.size(20.dp)) },
-                    trailingIcon = if (query.isEmpty()) null else ({
-                        Action(Lucide.X, "Clear album search") {
-                            query = ""
-                            search.requestFocus()
-                        }
-                    }))
-            } else PanelLabel("Albums")
-            val matches = remember(list, query) {
-                val term = query.trim()
-                if (term.isEmpty() || list.size <= 5) list else list.filter {
-                    it.title.contains(term, ignoreCase = true) || it.folder.contains(term, ignoreCase = true)
+    LazyColumn(Modifier.fillMaxWidth().heightIn(min = if (searchable) 320.dp else 0.dp, max = 320.dp)) {
+        if (matches == null) item {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        } else if (matches.isEmpty() && searchable) item {
+            Column {
+                Text(if (term.isEmpty()) "No available albums. Create a new album." else "No matching albums",
+                    color = ink.onSurfaceVariant, style = type.bodyMedium)
+                // Reuse a valid search as a suggestion. The name and destination
+                // still need confirmation before creating a folder or moving files.
+                if (validName(term)) TextButton({ newAlbum = term }) {
+                    Icon(Lucide.FolderPlus, null, Modifier.size(18.dp))
+                    Text("Create “$term”", Modifier.padding(start = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            // Keep the search field still while the number of results changes.
-            LazyColumn(Modifier.fillMaxWidth().heightIn(min = if (list.size > 5) 320.dp else 0.dp, max = 320.dp)) {
-                if (matches.isEmpty()) item {
-                    Text("No matching albums", color = ink.onSurfaceVariant, style = type.bodyMedium)
+        } else items(matches, key = { it.folder }) { album ->
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .clickable { submit(album.folder) }.padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, album.cover, 224) }
+                Column(Modifier.weight(1f)) {
+                    Text(album.title, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val parent = app.parents[album.folder]
+                    Text(album.cover.folderHint(parent), color = ink.onSurfaceVariant, style = type.bodySmall,
+                        maxLines = if (parent == null) 1 else 2, overflow = TextOverflow.Ellipsis)
                 }
-                items(matches, key = { it.folder }) { album ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .clickable { submit(album.folder) }.padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, album.cover, 224) }
-                        Column(Modifier.weight(1f)) {
-                            Text(album.title, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val parent = app.parents[album.folder]
-                            Text(album.cover.folderHint(parent), color = ink.onSurfaceVariant, style = type.bodySmall,
-                                maxLines = if (parent == null) 1 else 2, overflow = TextOverflow.Ellipsis)
-                        }
-                        Icon(Lucide.ChevronRight, null, Modifier.size(18.dp), ink.onSurfaceVariant)
-                    }
-                }
+                Icon(Lucide.ChevronRight, null, Modifier.size(18.dp), ink.onSurfaceVariant)
             }
         }
     }
