@@ -33,6 +33,14 @@ The scan uses eight copies of the same 1.0 sample directory for both builds. Eac
 
 In a separate graphical test, the first photos appeared in **1.55 s**, down from **2.17 s**. Three seconds after the photos appeared, resident memory was **212 MiB**, down from **334 MiB**. Peak resident memory up to that point fell from 338 to 247 MiB. These are medians of five alternating launches of each distribution’s `bin/lilyflower --sample` under Xvfb with software rendering. A screenshot threshold detected when photos filled part of the 1160 × 790 window. Memory came from `VmRSS` and `VmHWM` in `/proc`. Android performance was not measured in this test.
 
+### Selecting and reviewing files
+
+Lilyflower collects selected items in grid order, stopping at the last match. **Select all** can reuse the grid list. The delete dialog tracks checkboxes and favorites with one bit per item in each of two sets. Toggling a checkbox updates the byte total immediately. Confirmation builds the list of checked files in the original order.
+
+In a **50,000-item** selection with 5,000 favorites, changing one checkbox after **Keep favorites** took **0.06 ms** and allocated **6.1 KiB**, down from 10.8 ms and 784 KiB. Opening the review took 4.7 ms instead of 1.6 ms because it records favorite positions up front. Opening, protecting favorites and confirming together took **7.3 ms**, down from 16.5 ms.
+
+This Linux comparison used the previous list operations and the new review class on the same synthetic selection. Each result is the median of five alternating OpenJDK 17 launches with a 128 MiB heap, each measuring 51 calls after nine warm-ups. The timings cover selection logic only, excluding rendering, system dialogs and file operations.
+
 ### Choosing an album
 
 Albums, the sidebar and the Copy and Move dialogs share folder counts and up to three cover references per folder. The first time you pick a destination, Lilyflower sorts the folders by name. It reuses that order until the library changes.

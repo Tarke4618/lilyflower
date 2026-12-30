@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -19,17 +20,21 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.composables.icons.lucide.*
+import java.util.BitSet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -221,40 +226,92 @@ internal fun SelectionDetails(app: Gallery) {
 internal fun ConfirmRow(app: Gallery, text: String, enabled: Boolean = true, accept: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedButton({ app.panel = null }, Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Cancel") }
-        Button(accept, Modifier.weight(1.2f).heightIn(min = 48.dp), enabled = enabled) { Text(text) }
+        Button(accept, Modifier.weight(1.2f).heightIn(min = 48.dp), enabled = enabled) {
+            Text(text, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+/** Positions refer to the fixed snapshot shown in this dialog. Publish a new
+ * bitset on each change so Compose never observes a mutation of an old state.
+ * Only confirmation needs to build a list of the remaining files. */
+internal class DeletionReview(val files: List<Media>, favorites: Set<String>) {
+    private val all = BitSet(files.size).apply { set(0, files.size) }
+    private val starred = BitSet()
+    private val totalBytes: Long
+
+    init {
+        var total = 0L
+        files.forEachIndexed { i, file ->
+            total += file.bytes
+            if (file.uri in favorites) starred.set(i)
+        }
+        totalBytes = total
+    }
+
+    private var included by mutableStateOf(all)
+    var bytes by mutableLongStateOf(totalBytes)
+        private set
+    val count get() = included.cardinality()
+    val hasFavorites get() = included.intersects(starred)
+
+    fun checked(index: Int) = included[index]
+    fun favorite(index: Int) = starred[index]
+
+    fun setChecked(index: Int, checked: Boolean) {
+        if (included[index] == checked) return
+        val file = files[index]
+        included = (included.clone() as BitSet).apply { set(index, checked) }
+        bytes += if (checked) file.bytes else -file.bytes
+    }
+
+    fun keepFavorites() {
+        val current = included
+        if (!current.intersects(starred)) return
+        var keptBytes = 0L
+        var i = starred.nextSetBit(0)
+        while (i >= 0) {
+            if (current[i]) keptBytes += files[i].bytes
+            i = starred.nextSetBit(i + 1)
+        }
+        included = (current.clone() as BitSet).apply { andNot(starred) }
+        bytes -= keptBytes
+    }
+
+    fun selectAll() {
+        included = all
+        bytes = totalBytes
+    }
+
+    fun confirmed(): List<Media> {
+        val current = included
+        if (current == all) return files
+        return files.filterIndexedTo(ArrayList(current.cardinality())) { i, _ -> current[i] }
     }
 }
 
 @Composable
-private fun ReviewDeletion(
-    app: Gallery, included: List<Media>, excluded: Set<String>, exclude: (Set<String>) -> Unit,
-) {
-    val files = app.targets
-    val favorites = app.favorites
-    val hasFavorites = remember(included, favorites) { included.any { it.uri in favorites } }
-    val total = remember(included) { included.sumOf { it.bytes } }
+private fun ReviewDeletion(app: Gallery, review: DeletionReview) {
+    val files = review.files
     Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("${included.size} of ${files.size} selected", style = type.titleSmall)
-            if (total > 0) Text(fileSize(total), style = type.bodySmall, color = ink.onSurfaceVariant)
+        Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
+            Text("${review.count} of ${files.size} selected", style = type.titleSmall)
+            if (review.bytes > 0) Text(fileSize(review.bytes), style = type.bodySmall, color = ink.onSurfaceVariant)
         }
-        if (hasFavorites) {
-            TextButton({ exclude(excluded + included.mapNotNull { it.uri.takeIf(favorites::contains) }) }) {
-                Text("Keep favorites")
-            }
-        } else if (excluded.isNotEmpty()) {
-            TextButton({ exclude(emptySet()) }) { Text("Select all") }
+        if (review.hasFavorites) {
+            TextButton(review::keepFavorites) { Text("Keep favorites") }
+        } else if (review.count < files.size) {
+            TextButton(review::selectAll) { Text("Select all") }
         }
     }
     LazyColumn(Modifier.fillMaxWidth().padding(vertical = 10.dp)
         .heightIn(max = if (app.platform.desktop) 330.dp else 230.dp)
         .clip(RoundedCornerShape(16.dp)).background(ink.surfaceContainer)) {
-        items(files, key = { it.uri }) { file ->
-            val checked = file.uri !in excluded
+        itemsIndexed(files, key = { _, file -> file.uri }) { index, file ->
+            val checked = review.checked(index)
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .toggleable(checked, role = Role.Checkbox) {
-                    exclude(if (it) excluded - file.uri else excluded + file.uri)
-                }.padding(10.dp), verticalAlignment = Alignment.CenterVertically,
+                .toggleable(checked, role = Role.Checkbox) { review.setChecked(index, it) }
+                .padding(10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, file, 224) }
                 Column(Modifier.weight(1f)) {
@@ -262,7 +319,7 @@ private fun ReviewDeletion(
                     Text(fileCaption(app.albumLabel(file), file.bytes, file), color = ink.onSurfaceVariant,
                         style = type.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                if (file.uri in favorites) {
+                if (review.favorite(index)) {
                     Box(Modifier.semantics { contentDescription = "Favorite" }) { FilledHeart(17.dp, ink.primary) }
                 }
                 Checkbox(checked, onCheckedChange = null)
@@ -280,13 +337,9 @@ internal fun DeletePanel(app: Gallery) {
         else -> "Delete permanently"
     }
     PanelTitle("$verb?", app)
-    // Keep the proposed batch separate so Cancel preserves the grid selection.
     val targets = app.targets
-    var excluded by remember(targets) { mutableStateOf(emptySet<String>()) }
-    val files = remember(targets, excluded) {
-        if (excluded.isEmpty()) targets else targets.filterNot { it.uri in excluded }
-    }
-    if (targets.size > 1) ReviewDeletion(app, files, excluded) { excluded = it }
+    val review = if (targets.size > 1) remember(targets) { DeletionReview(targets, app.favorites) } else null
+    if (review != null) ReviewDeletion(app, review)
     else Summary(app)
     Text(when {
         app.sample -> "Only the sample gallery changes. Restore removed samples in Settings."
@@ -295,7 +348,10 @@ internal fun DeletePanel(app: Gallery) {
         app.platform.actions.deleteNeedsFolder -> "This permanently deletes the selected files. It can’t be undone. If Android asks, allow temporary access to each containing folder."
         else -> "These files will be permanently deleted from this device. This can’t be undone."
     }, style = type.bodyMedium, color = ink.onSurfaceVariant)
-    ConfirmRow(app, verb, files.isNotEmpty()) { app.submit(FileTask(FileAction.Delete, files)) }
+    ConfirmRow(app, verb, (review?.count ?: targets.size) > 0) {
+        val files = review?.confirmed() ?: targets
+        if (files.isNotEmpty()) app.submit(FileTask(FileAction.Delete, files))
+    }
 }
 
 @Composable

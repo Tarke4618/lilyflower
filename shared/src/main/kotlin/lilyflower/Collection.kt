@@ -59,12 +59,7 @@ fun Collection(app: Gallery, exitSample: () -> Unit, active: Boolean, wide: Bool
     val folders = screen.section == Section.Albums && screen.album == null && !screen.searching
     val chosen = app.selected
     val selected = remember(listing, app.items, chosen) {
-        if (chosen.isEmpty()) emptyList() else {
-            val visible = listing.items.filter { it.uri in chosen }
-            // Results can be re-ranked or unavailable while the encoder is
-            // suspended. Keep actions consistent with the selection count.
-            if (visible.size == chosen.size) visible else app.items.orEmpty().filter { it.uri in chosen }
-        }
+        listing.selectedFiles(chosen, app.items.orEmpty())
     }
     if (app.platform.desktop && (!screen.searching || app.selecting) &&
         app.viewer == null && app.panel == null && !app.busy

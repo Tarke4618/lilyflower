@@ -399,6 +399,92 @@ class FileActionsTest {
         assertFalse(app.selecting)
     }
 
+    @Test fun selectionPreservesGridOrderAndUsesTheLibraryForInterruptedSearches() = library { platform, _ ->
+        val files = platform.samples()
+        val grid = files.reversed()
+        val listing = Listing(grid)
+        val selected = linkedSetOf(grid[3].uri, grid[0].uri, grid[1].uri)
+        assertTrue(listing.selectedFiles(emptySet(), files).isEmpty())
+        assertEquals(listOf(grid[0], grid[1], grid[3]), listing.selectedFiles(selected, files))
+        assertSame(grid, listing.selectedFiles(grid.mapTo(HashSet()) { it.uri }, files))
+
+        // One selected result is outside the new ranking, even though the
+        // visible count still equals the selection count.
+        val expected = files.filter { it.uri in selected }
+        assertEquals(expected, Listing(grid.take(3)).selectedFiles(selected, files))
+        assertEquals(expected, Listing().selectedFiles(selected, files))
+        assertEquals(expected, listing.selectedFiles(selected + "gone", files))
+
+        val firstPage = object : AbstractList<Media>() {
+            override val size = 50_000
+            override fun get(index: Int) = grid[index] // Fail if collection reads past the first page.
+        }
+        assertEquals(listOf(grid[0], grid[1], grid[3]), Listing(firstPage).selectedFiles(selected, files))
+    }
+
+    @Test fun deletionReviewTracksBytesAndExclusionsWithoutChangingTheSelection() = library { platform, _ ->
+        val files = platform.samples().take(8)
+        val favorites = setOf(files[0].uri, files[3].uri, files[6].uri, "other-album")
+        val review = DeletionReview(files, favorites)
+        val remaining = files.toMutableList()
+        fun verify() {
+            assertEquals(remaining.size, review.count)
+            assertEquals(remaining.sumOf { it.bytes }, review.bytes)
+            assertEquals(remaining.any { it.uri in favorites }, review.hasFavorites)
+            assertEquals(remaining, review.confirmed())
+            files.forEachIndexed { i, file ->
+                assertEquals(file in remaining, review.checked(i))
+                assertEquals(file.uri in favorites, review.favorite(i))
+            }
+        }
+        assertSame(files, review.confirmed())
+        verify()
+        for (i in listOf(0, 1, 1, 6)) {
+            review.setChecked(i, false)
+            remaining.remove(files[i])
+            verify()
+        }
+        review.keepFavorites()
+        review.keepFavorites()
+        remaining.removeAll { it.uri in favorites }
+        verify()
+        val approved = review.confirmed()
+        for (file in approved) review.setChecked(files.indexOf(file), false)
+        remaining.clear()
+        verify()
+        review.setChecked(3, true)
+        review.setChecked(3, true)
+        remaining.add(files[3])
+        verify()
+        review.selectAll()
+        remaining.clear()
+        remaining.addAll(files)
+        verify()
+        assertSame(files, review.confirmed())
+        assertEquals(listOf(2, 4, 5, 7).map(files::get), approved)
+    }
+
+    @Test fun deletionReviewKeepsRowsAlignedAcrossLargeMixedBatches() = library { platform, _ ->
+        val fixtures = platform.samples()
+        val files = List(513) { i ->
+            fixtures[i % fixtures.size].copy(uri = "file:///$i", bytes = 10_000_000L + i)
+        }
+        val favorites = files.filterIndexed { i, _ -> i % 64 <= 1 }.mapTo(HashSet()) { it.uri }
+        val review = DeletionReview(files, favorites)
+        val excluded = setOf(1, 63, 64, 65, 127, 511)
+        excluded.forEach { review.setChecked(it, false) }
+        review.keepFavorites()
+        review.setChecked(512, true)
+        val expected = files.filterIndexed { i, file -> i == 512 || (i !in excluded && file.uri !in favorites) }
+        assertEquals(expected, review.confirmed())
+        assertEquals(expected.sumOf { it.bytes }, review.bytes)
+        assertTrue(review.hasFavorites)
+        review.keepFavorites()
+        assertFalse(review.hasFavorites)
+        assertEquals(expected.dropLast(1), review.confirmed())
+        assertEquals(expected.dropLast(1).sumOf { it.bytes }, review.bytes)
+    }
+
     @Test fun showInAlbumFindsTheSameTileAcrossDayHeadersAndSortOrders() = library { platform, _ ->
         val app = Gallery(platform, Access.Sample, Preferences(platform))
         app.load()
@@ -665,7 +751,10 @@ class FileActionsTest {
         app.back {}
         assertEquals(files.size, app.selected.size)
         app.show(Panel.Delete, files)
-        app.runChange(FileAction.Delete, files.drop(2))
+        val review = DeletionReview(files, app.favorites)
+        review.setChecked(1, false)
+        review.keepFavorites()
+        app.runChange(FileAction.Delete, review.confirmed())
         assertEquals(kept, app.items)
         assertFalse(app.selecting)
         assertEquals(setOf(favorite), app.favorites)

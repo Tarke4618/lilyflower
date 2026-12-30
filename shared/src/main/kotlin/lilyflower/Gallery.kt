@@ -585,6 +585,29 @@ class Listing(
     val days: List<DayGroup> = emptyList(),
     val folders: List<Album> = emptyList(),
 ) {
+    /** Preserve grid order for sharing and confirmation. Stop at the last
+     * match, and reuse the entire immutable listing for Select all. */
+    internal fun selectedFiles(chosen: Set<String>, library: List<Media>): List<Media> {
+        if (chosen.isEmpty()) return emptyList()
+        fun collect(files: List<Media>): List<Media> {
+            if (files.size == chosen.size && files.all { it.uri in chosen }) return files
+            val matches = ArrayList<Media>(minOf(files.size, chosen.size))
+            for (file in files) {
+                if (file.uri in chosen) {
+                    matches.add(file)
+                    if (matches.size == chosen.size) break
+                }
+            }
+            return matches
+        }
+        // Visual results can be re-ranked or temporarily unavailable on resume.
+        if (items.size >= chosen.size) {
+            val visible = collect(items)
+            if (visible.size == chosen.size || items === library) return visible
+        }
+        return collect(library)
+    }
+
     /** Grid positions include either a single sort label or a header per day. */
     fun tileIndex(uris: Set<String>): Int? {
         val index = items.indexOfFirst { it.uri in uris }
