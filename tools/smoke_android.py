@@ -20,6 +20,15 @@ def shell(*args):
     return adb("shell", *args)
 
 
+def app_running():
+    result = subprocess.run(["adb", "shell", "pidof", PACKAGE], capture_output=True, text=True, timeout=10)
+    # pidof returns 1 for no match. Keep ADB connection failures visible.
+    if result.returncode == 1 and not result.stdout.strip() and not result.stderr.strip():
+        return False
+    result.check_returncode()
+    return bool(result.stdout.strip())
+
+
 def capture(name):
     with (OUT / f"{name}.png").open("wb") as dest:
         subprocess.run(["adb", "exec-out", "screencap", "-p"], check=True, stdout=dest, timeout=20)
@@ -51,8 +60,8 @@ def find(label, timeout=30, *, consent=False, album_access=None, decline=False, 
     seen = []
     restarted_launcher = False
     while time.monotonic() < deadline:
-        if not shell("pidof", PACKAGE):
-            raise RuntimeError("Lilyflower exited")
+        if not app_running():
+            raise RuntimeError(f"Lilyflower exited while waiting for {label!r}")
         try:
             result = shell("uiautomator", "dump", "/sdcard/lily-test.xml")
             if "dumped" not in result:
@@ -141,7 +150,14 @@ def hold(label):
 
 
 def launch():
-    shell("am", "start", "-W", "-n", f"{PACKAGE}/lilyflower.MainActivity")
+    status = shell("am", "start", "-W", "-n", f"{PACKAGE}/lilyflower.MainActivity")
+    # On Android 10, start -W can return before pidof sees a newly forked
+    # process after force-stop. Only allow this delay during explicit launches.
+    deadline = time.monotonic() + 5
+    while not app_running():
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Lilyflower failed to start: {status}")
+        time.sleep(0.1)
 
 
 def install_fixtures():
@@ -258,6 +274,13 @@ def check_actions(sdk, receiver):
     find("1 of 3 selected")
     find("Cancel")
     capture("delete")
+    tap("IMG_0003.jpg")
+    find("0 of 3 selected")
+    capture("delete-empty")
+    tap("Move to trash" if sdk >= 30 else "Delete permanently")
+    find("0 of 3 selected")
+    tap("IMG_0003.jpg")
+    find("1 of 3 selected")
     tap("Cancel")
     find("3 selected")
     verify_file("Prints/Summit.jpg", "photo_1035.jpg")
@@ -525,12 +548,24 @@ def smoke(apk, receiver=None):
     tap("Photos")
     hold("photo_1025.jpg")
     find("1 selected")
+    tap("Favorite")
+    hold("photo_1025.jpg")
     tap("Select all")
     find("15 selected")
     capture("selection")
     tap("Delete")
+    tap("Keep favorites")
+    find("14 of 15 selected")
+    capture("sample-review")
     tap("Remove")
+    # Confirm the narrowed batch in the demo. Exactly the starred photo
+    # should remain, and Undo should put the other fourteen back.
+    find("1 photo")
+    assert "photo_1025.jpg" in shell("cat", "/sdcard/lily-test.xml")
+    capture("sample-kept")
     tap("Undo")
+    find("6 photos")
+    find("photo_124.jpg")
     find("photo_1025.jpg")
     hold("photo_1025.jpg")
     tap("Cancel selection")
@@ -609,7 +644,13 @@ if __name__ == "__main__":
         smoke(*sys.argv[1:])
     except Exception:
         capture("failure")
-        subprocess.run(["adb", "pull", "/sdcard/lily-test.xml", str(OUT / "failure.xml")], timeout=15)
         (OUT / "logcat.txt").write_text(adb("logcat", "-d", "-t", "1200"))
         (OUT / "crash.txt").write_text(adb("logcat", "-d", "-b", "crash"))
+        # The last successful dump can belong to a previous activity or process.
+        subprocess.run(["adb", "pull", "/sdcard/lily-test.xml", str(OUT / "last.xml")], timeout=15)
+        try:
+            if "dumped" in shell("uiautomator", "dump", "/sdcard/lily-failure.xml"):
+                adb("pull", "/sdcard/lily-failure.xml", str(OUT / "failure.xml"))
+        except subprocess.SubprocessError as error:
+            print("Could not capture the failure layout:", error, flush=True)
         raise
