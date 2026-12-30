@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -28,22 +29,20 @@ fun PanelHost(app: Gallery, exitSample: () -> Unit) {
     val dismiss = { app.panel = null }
     @Composable fun Body() {
         key(panel) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 24.dp)) {
-                when (panel) {
-                    Panel.Settings -> SettingsPanel(app, exitSample)
-                    Panel.Layout -> LayoutPanel(app)
-                    Panel.Filters -> FiltersPanel(app)
-                    Panel.Details -> if (app.targets.size == 1) DetailsPanel(app, app.targets.first())
-                        else SelectionDetails(app)
-                    Panel.Actions -> MoreActions(app)
-                    Panel.Share -> SharePanel(app)
-                    Panel.Rename -> RenamePanel(app)
-                    Panel.Edit -> EditPanel(app)
-                    Panel.Copy, Panel.Move -> DestinationPanel(app, panel == Panel.Move)
-                    Panel.Delete -> DeletePanel(app)
-                    Panel.Trash -> TrashPanel(app)
+            when (panel) {
+                Panel.Settings -> ScrollPanel { SettingsPanel(app, exitSample) }
+                Panel.Layout -> ScrollPanel { LayoutPanel(app) }
+                Panel.Filters -> ScrollPanel { FiltersPanel(app) }
+                Panel.Details -> ScrollPanel {
+                    if (app.targets.size == 1) DetailsPanel(app, app.targets.first()) else SelectionDetails(app)
                 }
+                Panel.Actions -> ScrollPanel { MoreActions(app) }
+                Panel.Share -> ScrollPanel { SharePanel(app) }
+                Panel.Rename -> ScrollPanel { RenamePanel(app) }
+                Panel.Edit -> ScrollPanel { EditPanel(app) }
+                Panel.Copy, Panel.Move -> ScrollPanel { DestinationPanel(app, panel == Panel.Move) }
+                Panel.Review, Panel.Delete -> ReviewPanel(app, deleting = panel == Panel.Delete)
+                Panel.Trash -> TrashPanel(app)
             }
         }
     }
@@ -65,9 +64,45 @@ fun PanelHost(app: Gallery, exitSample: () -> Unit) {
 }
 
 @Composable
+internal fun ScrollPanel(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp), content = content)
+}
+
+/** Reserve space for the actual warning and buttons before sizing the file
+ * list. If a very short window or large type leaves room for less than one
+ * row, the whole panel can still scroll to reveal the controls. */
+@Composable
+internal fun FileListPanel(
+    header: @Composable ColumnScope.() -> Unit,
+    rows: @Composable () -> Unit,
+    footer: @Composable ColumnScope.() -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(24.dp)) {
+        val height = constraints.maxHeight
+        Layout(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), content = {
+            Column(content = header)
+            Box { rows() }
+            Column(content = footer)
+        }) { (top, list, bottom), available ->
+            val head = top.measure(available)
+            val foot = bottom.measure(available)
+            val space = (height - head.height - foot.height).coerceIn(110.dp.roundToPx(), 360.dp.roundToPx())
+            val body = list.measure(available.copy(maxHeight = space))
+            layout(available.maxWidth, head.height + body.height + foot.height) {
+                head.placeRelative(0, 0)
+                body.placeRelative(0, head.height)
+                foot.placeRelative(0, head.height + body.height)
+            }
+        }
+    }
+}
+
+@Composable
 fun PanelTitle(label: String, app: Gallery) {
     Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = type.headlineMedium)
+        BoxWithConstraints(Modifier.weight(1f).padding(end = 6.dp)) {
+            Text(label, style = if (maxWidth < 224.dp) type.headlineSmall else type.headlineMedium)
+        }
         Action(Lucide.X, "Dismiss", background = ink.surfaceContainer, size = 19.dp) { app.panel = null }
     }
 }

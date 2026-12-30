@@ -24,6 +24,20 @@ class GalleryTest {
         assertEquals(listOf("Camera", "Vacation"), albums(files).map(Album::title))
     }
 
+    @Test fun selectionFactsUseDatedBoundsAndCountDistinctFolders() {
+        val unknown = pic.copy(uri = "file:/no-date", source = Timestamp.Unknown, time = 0)
+        val other = clip.copy(uri = "file:/short", album = pic.album, folder = "Pictures/Camera/", duration = 4_000)
+        val facts = selectionFacts(listOf(pic, unknown, clip, other))
+        assertEquals("2", facts["Photos"])
+        assertEquals("2", facts["Videos"])
+        assertEquals("3", facts["Albums"])
+        assertEquals("1:05", facts["Video duration"])
+        assertEquals("${clip.day?.format(shortDate)} · ${clip.timeLabel}", facts["Earliest"])
+        assertEquals("${pic.day?.format(shortDate)} · ${pic.timeLabel}", facts["Latest"])
+        assertEquals(mapOf("Photos" to "2", "Videos" to "0", "Albums" to "1"),
+            selectionFacts(listOf(unknown, unknown.copy(uri = "file:/also-undated"))))
+    }
+
     @Test fun sameNamedAlbumsKeepTheFirstDistinctParentInThePickerAndReview() {
         val old = pic.copy(folder = "/home/alex/Pictures/2024/Trips/Camera")
         val recent = pic.copy(folder = "/home/alex/Pictures/2025/Trips/Camera")

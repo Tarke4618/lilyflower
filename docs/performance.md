@@ -35,11 +35,15 @@ In a separate graphical test, the first photos appeared in **1.55 s**, down from
 
 ### Selecting and reviewing files
 
-Lilyflower collects selected items in grid order, stopping at the last match. **Select all** can reuse the grid list. The delete dialog tracks checkboxes and favorites with one bit per item in each of two sets. Toggling a checkbox updates the byte total immediately. Confirmation builds the list of checked files in the original order.
+Lilyflower collects selected items in grid order, stopping at the last match. **Select all** can reuse the grid list. Selection review, deletion and Android Trash track checkboxes in a bit set. A second bit set records favorite positions when needed. Toggling a checkbox updates the byte total immediately. Confirmation builds the list of checked files in the original order.
 
 In a **50,000-item** selection with 5,000 favorites, changing one checkbox after **Keep favorites** took **0.06 ms** and allocated **6.1 KiB**, down from 10.8 ms and 784 KiB. Opening the review took 4.7 ms instead of 1.6 ms because it records favorite positions up front. Opening, protecting favorites and confirming together took **7.3 ms**, down from 16.5 ms.
 
 This Linux comparison used the previous list operations and the new review class on the same synthetic selection. Each result is the median of five alternating OpenJDK 17 launches with a 128 MiB heap, each measuring 51 calls after nine warm-ups. The timings cover selection logic only, excluding rendering, system dialogs and file operations.
+
+A separate test compared the range and day controls with the earlier 1.0.1 build at `c9666b8`. For 50,000 items, selecting a range from the last item to the first took **9.7 ms**, down from 12.2 ms. **Select all** took 4.9 ms, down from 6.9 ms. Applying the day control to the same number of items took 4.5 ms, down from 14.6 ms. It now builds one set of file identifiers directly from the grid and allocated 1.8 MiB instead of 5.0 MiB.
+
+Computing **Selection details** for those files fell from 12.2 ms to 3.3 ms and from 584 KiB to 28 KiB allocated. The new calculation counts folders and finds the first and last dated files in one pass. The fixture included 6,250 videos, 500 folders and some undated files. The counts, duration and date bounds matched. These results use five alternating launches with OpenJDK 17, a 128 MiB heap and the packaged JVM compilation setting. Each launch measured 31 calls after seven warm-ups. The test ran the packaged selection methods and reproduced the earlier inline day and details calculations outside Compose.
 
 ### Choosing an album
 

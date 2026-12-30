@@ -15,8 +15,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
-enum class Panel { Settings, Layout, Details, Filters, Actions, Share, Delete, Rename, Copy, Move, Edit, Trash }
+enum class Panel { Settings, Layout, Details, Filters, Actions, Review, Share, Delete, Rename, Copy, Move, Edit, Trash }
 class Viewer(val items: List<Media>, val start: Int, val slideshow: Boolean = false)
+
+/** The grid determines order. Reserve space for the whole batch so a large
+ * selection doesn't allocate a second table while it is being assembled. */
+internal fun uriSet(maxCount: Int) = HashSet<String>(maxCount, 1f)
 
 class Preferences(private val platform: Platform) {
     var appearance by mutableStateOf(Appearance.entries.find { it.name == platform.setting("theme") } ?: Appearance.System)
@@ -74,6 +78,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     internal var highlights by mutableStateOf(emptyMap<String, Media>())
     private var picking by mutableStateOf(false)
     private var anchor: String? = null
+    internal val hasRangeStart get() = anchor != null
     private var selection by mutableStateOf(emptySet<String>())
     val selecting get() = picking || selection.isNotEmpty()
     var selected: Set<String>
@@ -142,8 +147,17 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
     }
 
     fun select(uri: String) {
-        selected = if (uri in selected) selected - uri else selected + uri
-        if (uri in selected) anchor = uri
+        val previous = selected
+        val removing = uri in previous
+        selected = when {
+            previous.isEmpty() -> setOf(uri)
+            removing && previous.size == 1 -> emptySet()
+            else -> uriSet(if (removing) previous.size else previous.size + 1).apply {
+                addAll(previous)
+                if (removing) remove(uri) else add(uri)
+            }
+        }
+        if (!removing) anchor = uri
     }
 
     /** Resolve the anchor against the current sort order, even after a refresh. */
@@ -153,13 +167,34 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             select(files[end].uri)
             return
         }
-        val range = minOf(first, end)..maxOf(first, end)
-        selected = selected + range.map { files[it].uri }
+        selectGroup(files.subList(minOf(first, end), maxOf(first, end) + 1))
+    }
+
+    /** A day or range can be a view into the grid. No intermediate URI list. */
+    internal fun selectGroup(files: List<Media>, deselect: Boolean = false) {
+        val previous = selected
+        selected = uriSet(if (deselect) previous.size else previous.size + files.size).apply {
+            addAll(previous)
+            if (deselect) for (file in files) remove(file.uri)
+            else files.mapTo(this) { it.uri }
+        }
     }
 
     fun selectAll(files: List<Media>) {
         anchor = null
-        selected = files.mapTo(HashSet(files.size)) { it.uri }
+        selected = files.mapTo(uriSet(files.size)) { it.uri }
+    }
+
+    /** Dismissing a review or rescanning a replaced file invalidates the
+     * confirmation, even if a replacement now uses the same URI. */
+    internal fun applyReview(review: SelectionReview, deleting: Boolean = false) {
+        if (targets !== review.files || review.count == 0) return
+        if (deleting && panel == Panel.Delete) {
+            submit(FileTask(FileAction.Delete, review.confirmed()))
+        } else if (!deleting && panel == Panel.Review) {
+            if (review.count < targets.size) selected = review.checkedUris()
+            panel = null
+        }
     }
 
     fun visit(browser: Browser) {
@@ -339,7 +374,7 @@ class Gallery(val platform: Platform, val access: Access, val prefs: Preferences
             // Once a batch runs, only the attempted files are eligible for retry.
             if (changed.isEmpty() && result.cancelled) return
             if (action == FileAction.Delete && selected.size > files.size) {
-                selected = files.mapTo(HashSet(files.size)) { it.uri }
+                selected = files.mapTo(uriSet(files.size)) { it.uri }
             }
             if (changed.isNotEmpty()) {
                 selected = selected - changed.keys

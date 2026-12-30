@@ -147,6 +147,7 @@ internal fun MoreActions(app: Gallery) {
     if (single != null && !single.video) {
         Setting(Lucide.Crop, "Edit photo", "Crop, rotate or flip a copy") { app.panel = Panel.Edit }
     }
+    if (files.size > 1) Setting(Lucide.CircleCheckBig, "Review selection") { app.panel = Panel.Review }
     Setting(Lucide.Copy, if (app.sample) "Save a copy" else "Copy to album") { app.panel = Panel.Copy }
     if (!app.sample) {
         Setting(Lucide.FolderInput, "Move to album") { app.panel = Panel.Move }
@@ -195,24 +196,40 @@ internal fun SharePanel(app: Gallery) {
     }
 }
 
+/** Count folders and find date bounds without copying all the dated files. */
+internal fun selectionFacts(files: List<Media>): Map<String, String> {
+    val albums = HashSet<String>()
+    var videos = 0
+    var duration = 0L
+    var earliest: Media? = null
+    var latest: Media? = null
+    for (file in files) {
+        albums.add(file.folder)
+        if (file.video) {
+            videos++
+            duration += file.duration
+        }
+        if (file.day != null) {
+            if (earliest == null || file.time < earliest.time) earliest = file
+            if (latest == null || file.time > latest.time) latest = file
+        }
+    }
+    return buildMap {
+        put("Photos", "${files.size - videos}")
+        put("Videos", "$videos")
+        put("Albums", "${albums.size}")
+        if (duration > 0) put("Video duration", runtime(duration))
+        earliest?.let { put("Earliest", "${it.day?.format(shortDate)} · ${it.timeLabel}") }
+        latest?.let { put("Latest", "${it.day?.format(shortDate)} · ${it.timeLabel}") }
+    }
+}
+
 @Composable
 internal fun SelectionDetails(app: Gallery) {
     val files = app.targets
     PanelTitle("Selection details", app)
     Summary(app)
-    val facts = remember(files) {
-        val videos = files.count { it.video }
-        val dated = files.filter { it.day != null }
-        buildMap {
-            put("Photos", "${files.size - videos}")
-            put("Videos", "$videos")
-            put("Albums", "${files.mapTo(HashSet()) { it.folder }.size}")
-            val duration = files.sumOf { it.duration }
-            if (duration > 0) put("Video duration", runtime(duration))
-            dated.minByOrNull { it.time }?.let { put("Earliest", "${it.day?.format(shortDate)} · ${it.timeLabel}") }
-            dated.maxByOrNull { it.time }?.let { put("Latest", "${it.day?.format(shortDate)} · ${it.timeLabel}") }
-        }
-    }
+    val facts = remember(files) { selectionFacts(files) }
     for ((label, value) in facts) {
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
             Text(label, color = ink.onSurfaceVariant, modifier = Modifier.weight(.4f))
@@ -220,6 +237,7 @@ internal fun SelectionDetails(app: Gallery) {
         }
         HorizontalDivider(color = ink.outlineVariant)
     }
+    Setting(Lucide.CircleCheckBig, "Review selection") { app.panel = Panel.Review }
 }
 
 @Composable
@@ -232,10 +250,10 @@ internal fun ConfirmRow(app: Gallery, text: String, enabled: Boolean = true, acc
     }
 }
 
-/** Positions refer to the fixed snapshot shown in this dialog. Publish a new
+/** Positions refer to the fixed snapshot shown in a review or deletion dialog. Publish a new
  * bitset on each change so Compose never observes a mutation of an old state.
- * Only confirmation needs to build a list of the remaining files. */
-internal class DeletionReview(val files: List<Media>, favorites: Set<String>) {
+ * Only confirmation needs to collect the remaining files. */
+internal class SelectionReview(val files: List<Media>, favorites: Set<String>) {
     private val all = BitSet(files.size).apply { set(0, files.size) }
     private val starred = BitSet()
     private val totalBytes: Long
@@ -283,6 +301,36 @@ internal class DeletionReview(val files: List<Media>, favorites: Set<String>) {
         bytes = totalBytes
     }
 
+    fun clearAll() {
+        included = BitSet()
+        bytes = 0
+    }
+
+    /** These shortcuts operate on the original batch, never the rest of the album. */
+    fun selectOnly(video: Boolean) {
+        val matches = BitSet(files.size)
+        var size = 0L
+        files.forEachIndexed { i, file ->
+            if (file.video == video) {
+                matches.set(i)
+                size += file.bytes
+            }
+        }
+        included = matches
+        bytes = size
+    }
+
+    fun checkedUris(): Set<String> {
+        val current = included
+        val result = uriSet(current.cardinality())
+        var i = current.nextSetBit(0)
+        while (i >= 0) {
+            result.add(files[i].uri)
+            i = current.nextSetBit(i + 1)
+        }
+        return result
+    }
+
     fun confirmed(): List<Media> {
         val current = included
         if (current == all) return files
@@ -291,23 +339,43 @@ internal class DeletionReview(val files: List<Media>, favorites: Set<String>) {
 }
 
 @Composable
-private fun ReviewDeletion(app: Gallery, review: DeletionReview) {
+private fun ReviewControls(review: SelectionReview, deleting: Boolean) {
     val files = review.files
     Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
             Text("${review.count} of ${files.size} selected", style = type.titleSmall)
             if (review.bytes > 0) Text(fileSize(review.bytes), style = type.bodySmall, color = ink.onSurfaceVariant)
         }
-        if (review.hasFavorites) {
+        if (deleting && review.hasFavorites) {
             TextButton(review::keepFavorites) { Text("Keep favorites") }
         } else if (review.count < files.size) {
             TextButton(review::selectAll) { Text("Select all") }
+        } else if (!deleting) {
+            TextButton(review::clearAll) { Text("Clear all") }
         }
     }
+    if (!deleting && remember(files) { files.any { it.video != files.first().video } }) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            @Composable
+            fun RowScope.Only(video: Boolean, icon: ImageVector, label: String) {
+                OutlinedButton({ review.selectOnly(video) }, Modifier.weight(1f).heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(6.dp)) {
+                    Icon(icon, null, Modifier.size(18.dp))
+                    Text(label, Modifier.padding(start = 6.dp), style = type.labelMedium, textAlign = TextAlign.Center)
+                }
+            }
+            Only(false, Lucide.Image, "Photos only")
+            Only(true, Lucide.Clapperboard, "Videos only")
+        }
+    }
+}
+
+@Composable
+private fun ReviewItems(app: Gallery, review: SelectionReview) {
     LazyColumn(Modifier.fillMaxWidth().padding(vertical = 10.dp)
         .heightIn(max = if (app.platform.desktop) 330.dp else 230.dp)
         .clip(RoundedCornerShape(16.dp)).background(ink.surfaceContainer)) {
-        itemsIndexed(files, key = { _, file -> file.uri }) { index, file ->
+        itemsIndexed(review.files, key = { _, file -> file.uri }) { index, file ->
             val checked = review.checked(index)
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                 .toggleable(checked, role = Role.Checkbox) { review.setChecked(index, it) }
@@ -315,7 +383,7 @@ private fun ReviewDeletion(app: Gallery, review: DeletionReview) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))) { Thumbnail(app, file, 224) }
                 Column(Modifier.weight(1f)) {
-                    Text(file.name, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(file.name, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     Text(fileCaption(app.albumLabel(file), file.bytes, file), color = ink.onSurfaceVariant,
                         style = type.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -329,28 +397,30 @@ private fun ReviewDeletion(app: Gallery, review: DeletionReview) {
 }
 
 @Composable
-internal fun DeletePanel(app: Gallery) {
+internal fun ReviewPanel(app: Gallery, deleting: Boolean) {
+    val targets = app.targets
+    val review = remember(targets) { SelectionReview(targets, app.favorites) }
     val trash = app.platform.actions.trash
     val verb = when {
+        !deleting -> "Apply"
         app.sample -> "Remove"
         trash -> "Move to trash"
         else -> "Delete permanently"
     }
-    PanelTitle("$verb?", app)
-    val targets = app.targets
-    val review = if (targets.size > 1) remember(targets) { DeletionReview(targets, app.favorites) } else null
-    if (review != null) ReviewDeletion(app, review)
-    else Summary(app)
-    Text(when {
-        app.sample -> "Only the sample gallery changes. Restore removed samples in Settings."
-        trash && app.platform.desktop -> "The selected files will leave this folder. Restore them from your desktop’s Trash."
-        trash -> "Android will ask for confirmation. Use Undo here or restore the files later in Settings → Trash."
-        app.platform.actions.deleteNeedsFolder -> "This permanently deletes the selected files. It can’t be undone. If Android asks, allow temporary access to each containing folder."
-        else -> "These files will be permanently deleted from this device. This can’t be undone."
-    }, style = type.bodyMedium, color = ink.onSurfaceVariant)
-    ConfirmRow(app, verb, (review?.count ?: targets.size) > 0) {
-        val files = review?.confirmed() ?: targets
-        if (files.isNotEmpty()) app.submit(FileTask(FileAction.Delete, files))
+    FileListPanel(header = {
+        PanelTitle(if (deleting) "$verb?" else "Review selection", app)
+        if (targets.size > 1) ReviewControls(review, deleting) else Summary(app)
+    }, rows = {
+        if (targets.size > 1) ReviewItems(app, review)
+    }) {
+        if (deleting) Text(when {
+            app.sample -> "Only the sample gallery changes. Restore removed samples in Settings."
+            trash && app.platform.desktop -> "The selected files will leave this folder. Restore them from your desktop’s Trash."
+            trash -> "Android will ask for confirmation. Use Undo here or restore the files later in Settings → Trash."
+            app.platform.actions.deleteNeedsFolder -> "This permanently deletes the selected files. It can’t be undone. If Android asks, allow temporary access to each containing folder."
+            else -> "These files will be permanently deleted from this device. This can’t be undone."
+        }, style = type.bodyMedium, color = ink.onSurfaceVariant)
+        ConfirmRow(app, verb, review.count > 0) { app.applyReview(review, deleting) }
     }
 }
 

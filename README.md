@@ -30,7 +30,9 @@ Both downloads include TinyCLIP. No model download, account or API key is needed
 
 ## Organize, share and edit
 
-Open a photo or video for the viewer toolbar. Wider screens have room for extra shortcuts, including **Edit**, **Copy** and **Move**. For a batch, tap **Select** or long-press a tile, then tap more items, check a day or use **Select all**. **Clear all** lets you start again without leaving selection mode. The top bar shows the count and total size. Tap **ⓘ** for dates, album count and total video duration.
+Open a photo or video for the viewer toolbar. Wider screens have room for extra shortcuts, including **Edit**, **Copy** and **Move**. For a batch, tap **Select** or long-press a tile. Tap more items individually, check a whole day, or long-press a second tile to include everything between them. **Select all** and **Clear all** work on the current view.
+
+Tap the count above the grid or choose **More → Review selection** to see just the selected files. Check the previews, names, albums and total size. In a mixed selection, choose **Photos only** or **Videos only** to narrow the batch. **Apply** updates the grid selection. **Cancel** keeps your original choices. Tap **ⓘ** for dates, album count and total video duration.
 
 <p align="center">
   <img width="30%" alt="Multiple photos selected with Share, Favorite, Copy, Delete and More actions" src="docs/screenshots/selection.webp">

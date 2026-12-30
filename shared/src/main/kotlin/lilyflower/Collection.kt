@@ -322,11 +322,19 @@ private fun SelectionBar(app: Gallery, space: Dp, items: List<Media>, selected: 
     Row(Modifier.fillMaxWidth().padding(horizontal = space, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Action(Lucide.X, "Cancel selection") { app.selected = emptySet() }
-        Column(Modifier.weight(1f).padding(start = 4.dp)) {
-            Text(if (app.selected.isEmpty()) "Select items" else "${app.selected.size} selected", style = type.titleMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val total = remember(selected) { selected.sumOf { it.bytes } }
-            if (total > 0) Text(fileSize(total), style = type.bodySmall, color = ink.onSurfaceVariant)
+        Box(Modifier.weight(1f)) {
+            val reviewable = selected.size > 1
+            val review = if (!reviewable) Modifier else Modifier.clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClickLabel = "Review selection") { app.show(Panel.Review, selected) }
+            Column(review.heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalArrangement = Arrangement.Center) {
+                Text(if (app.selected.isEmpty()) "Select items" else "${app.selected.size} selected",
+                    style = type.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val total = remember(selected) { selected.sumOf { it.bytes } }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (total > 0) Text(fileSize(total), style = type.bodySmall, color = ink.onSurfaceVariant)
+                    if (reviewable) Icon(Lucide.ChevronDown, "Review selection", Modifier.size(16.dp), tint = ink.primary)
+                }
+            }
         }
         if (items.size > app.selected.size) {
             TextButton({ app.selectAll(items) }) { Text("Select all") }
@@ -474,8 +482,7 @@ private fun DayHeader(app: Gallery, group: DayGroup, files: List<Media>, inset: 
         } else {
             Action(if (all) Lucide.CircleCheck else Lucide.Circle, if (all) "Deselect day" else "Select day",
                 tint = ink.primary) {
-                val ids = entries.map { it.uri }.toSet()
-                app.selected = if (all) app.selected - ids else app.selected + ids
+                app.selectGroup(entries, deselect = all)
             }
         }
     }
@@ -487,6 +494,7 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
     val active = file.uri in app.selected
     val starred = file.uri in app.favorites
     val selecting = app.selecting
+    val range = selecting && !active && app.hasRangeStart
     val revealed = !selecting && app.highlights[file.uri] == file
     val hover = if (app.platform.desktop) remember { MutableInteractionSource() } else null
     val hovered = hover != null && hover.collectIsHoveredAsState().value && !selecting
@@ -509,8 +517,12 @@ private fun Tile(app: Gallery, files: List<Media>, index: Int, edge: Int, landsc
             }
         } else Modifier)
         .combinedClickable(
-            onLongClickLabel = "Select ${file.name}",
-            onLongClick = { app.select(file.uri) },
+            onLongClickLabel = when {
+                range -> "Select through ${file.name}"
+                active -> "Deselect ${file.name}"
+                else -> "Select ${file.name}"
+            },
+            onLongClick = { if (range) app.selectRange(files, index) else app.select(file.uri) },
             onClick = {
                 if (selecting) app.select(file.uri) else app.viewer = Viewer(files, index)
             },

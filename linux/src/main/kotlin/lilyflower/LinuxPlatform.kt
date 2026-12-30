@@ -3,7 +3,7 @@ package lilyflower
 import ai.onnxruntime.OrtEnvironment
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.defaultScrollbarStyle
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.rememberScrollbarAdapter
@@ -173,10 +173,12 @@ class LinuxPlatform(
 
     @Composable
     override fun Video(item: Media, modifier: Modifier, openExternally: () -> Unit) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            Button(onClick = openExternally) {
+        // Reserve space for the previous and next buttons in narrow windows.
+        BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+            val label = if (maxWidth < 380.dp) "Open player" else "Open in video player"
+            Button(onClick = openExternally, modifier = Modifier.padding(horizontal = 66.dp)) {
                 androidx.compose.material3.Icon(Lucide.Play, null)
-                Text("Open in video player", Modifier.padding(start = 8.dp))
+                Text(label, Modifier.padding(start = 8.dp))
             }
         }
     }
