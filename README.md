@@ -30,7 +30,9 @@ Both downloads include TinyCLIP. No model download, account or API key is needed
 
 ## Organize, share and edit
 
-Open a photo or video for the viewer toolbar. Wider screens have room for extra shortcuts, including **Edit**, **Copy** and **Move**. For a batch, tap **Select** or long-press a tile. Tap more items individually, check a whole day, or long-press a second tile to include everything between them. **Select all** and **Clear all** work on the current view.
+Open a photo or video for **Share**, **Favorite**, **Details**, **Delete** and **More**. When there’s room, the toolbar also shows **Edit** for a photo or **Open with** for a video. These actions are always available in **More**.
+
+For a batch, tap **Select** or long-press a tile. Tap more items individually, check a whole day, or long-press a second tile to include everything between them. **Select all** and **Clear all** work on the current view. The toolbar includes **Copy** and, when space permits, **Move**.
 
 Tap the count above the grid or choose **More → Review selection** to see just the selected files. Check the previews, names, albums and total size. In a mixed selection, choose **Photos only** or **Videos only** to narrow the batch. **Apply** updates the grid selection. **Cancel** keeps your original choices. Tap **ⓘ** for dates, album count and total video duration.
 
@@ -44,7 +46,7 @@ Tap the count above the grid or choose **More → Review selection** to see just
 - **Copy** saves another copy. **More → Move to album** relocates the originals. If your library has more than five albums, search by album name or parent folder. When no album matches, choose **Create** to reuse your search as the new album name. Review the name before confirming. New albums go in `DCIM` on Android and inside the open folder on Linux. For long batches, **Stop after this file** keeps the completed work.
 - **More → Show in album** jumps to the item’s folder. After copying, moving or renaming files in the current library, choose **View album** to scroll to the first result and briefly highlight the saved items. The labels show the actual file names, including any added to avoid a collision.
 - **More → Rename** changes a single file’s name and keeps its extension. **More** also offers external opening and a slideshow for two or more photos. Android adds **Edit in another app** and **Set as** for compatible apps.
-- **More → Edit photo** lets you crop, zoom, reposition, rotate and flip. **Save copy** creates a JPEG or PNG in `DCIM/Lilyflower` on Android or beside the original on Linux. Choose **View** to inspect the saved photo. The editor shows the export limit, up to 4,096 pixels on the longest side depending on memory. The original stays intact. Edited copies are still images and may omit metadata.
+- **Edit** or **More → Edit photo** lets you crop, zoom, reposition, rotate and flip. **Save copy** creates a JPEG or PNG in `DCIM/Lilyflower` on Android or beside the original on Linux. Choose **View** to inspect the saved photo. The editor shows the export limit, up to 4,096 pixels on the longest side depending on memory. The original stays intact. Edited copies are still images and may omit metadata.
 
 ### Delete and restore
 

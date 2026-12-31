@@ -29,9 +29,35 @@ def app_running():
     return bool(result.stdout.strip())
 
 
+def complete_png(data):
+    """An Android 7 exec-out stream can lose bytes even when adb exits successfully."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
+        return False
+    view = memoryview(data)
+    offset = 8
+    pixels = False
+    while offset + 12 <= len(data):
+        length, kind = struct.unpack_from(">I4s", data, offset)
+        end = offset + 8 + length
+        if end + 4 > len(data) or zlib.crc32(view[offset + 4:end]) != struct.unpack_from(">I", data, end)[0]:
+            return False
+        if kind == b"IDAT" and length:
+            pixels = True
+        if kind == b"IEND":
+            return pixels and length == 0 and end + 4 == len(data)
+        offset = end + 4
+    return False
+
+
 def capture(name):
-    with (OUT / f"{name}.png").open("wb") as dest:
-        subprocess.run(["adb", "exec-out", "screencap", "-p"], check=True, stdout=dest, timeout=20)
+    # Only repeat the screenshot, never the tap or file operation that led to it.
+    for attempt in range(3):
+        data = subprocess.check_output(["adb", "exec-out", "screencap", "-p"], timeout=20)
+        if complete_png(data):
+            (OUT / f"{name}.png").write_bytes(data)
+            return
+        print(f"Damaged screenshot {name}, attempt {attempt + 1}", flush=True)
+    raise RuntimeError(f"Could not capture a complete screenshot: {name}")
 
 
 def video_pixels():
@@ -211,8 +237,19 @@ def check_actions(sdk, receiver):
     tap("Select")
     find("Select items")
     tap("IMG_0002.jpg")
+    find("Edit photo")
+    copy_button = find("Copy to album")
+    delete_button = find("Delete")
+    capture("single-selection")
+    tap("Edit photo")
+    find("Rotate clockwise")
+    tap("Cancel")
+    find("1 selected")
     tap("IMG_0003.jpg")
     find("2 selected")
+    find("Move to album")
+    assert find("Copy to album") == copy_button, "Copy moved when the selection grew"
+    assert find("Delete") == delete_button, "Delete moved when the selection grew"
     capture("selected-files")
     tap("Selection details")
     find("Earliest")
@@ -348,7 +385,6 @@ def check_actions(sdk, receiver):
     # encoded file and verify the unmodified source independently.
     tap("Photos")
     tap("IMG_0001.jpg")
-    tap("More actions")
     tap("Edit photo")
     tap("Rotate clockwise")
     tap("Flip horizontally")
@@ -540,6 +576,7 @@ def smoke(apk, receiver=None):
     capture("results")
     tap("photo_1025.jpg")
     find("Favorite")
+    find("Edit photo")
     capture("viewer")
     if receiver:
         check_share("image/jpeg", "photo_1025.jpg")
@@ -635,6 +672,7 @@ def smoke(apk, receiver=None):
     capture("videos")
     tap("VID_0004.mp4")
     find("Play video")
+    find("Open with")
     capture("player")
     if receiver:
         check_share("video/mp4", "flower.mp4")
@@ -684,7 +722,10 @@ if __name__ == "__main__":
     try:
         smoke(*sys.argv[1:])
     except Exception:
-        capture("failure")
+        try:
+            capture("failure")
+        except (RuntimeError, subprocess.SubprocessError) as error:
+            print("Could not capture the failure screen:", error, flush=True)
         (OUT / "logcat.txt").write_text(adb("logcat", "-d", "-t", "1200"))
         (OUT / "crash.txt").write_text(adb("logcat", "-d", "-b", "crash"))
         # The last successful dump can belong to a previous activity or process.

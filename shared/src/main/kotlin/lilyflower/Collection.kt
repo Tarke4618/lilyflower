@@ -463,7 +463,10 @@ private fun DayHeader(app: Gallery, group: DayGroup, files: List<Media>, inset: 
     val label = dayTitle(day)
     val subtitle = if (day != null && label != day.format(shortDate)) day.format(shortDate) else ""
     val entries = remember(files, group) { files.subList(group.start, group.start + group.size) }
-    val all = app.selected.isNotEmpty() && entries.all { it.uri in app.selected }
+    val selected = app.selected
+    val all = remember(entries, selected) {
+        selected.size >= entries.size && entries.all { it.uri in selected }
+    }
     val noun = when (app.state.section) {
         Section.Photos -> "photo"
         Section.Videos -> "video"

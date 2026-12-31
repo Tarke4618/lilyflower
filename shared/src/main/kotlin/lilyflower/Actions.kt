@@ -19,6 +19,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -43,13 +44,22 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun ActionStrip(app: Gallery, files: List<Media>, viewer: Boolean) {
     if (files.isEmpty()) return
-    val starred = if (viewer) files.first().uri in app.favorites else app.favorites.containsAll(app.selected)
+    val favorites = app.favorites
+    val starred = if (viewer) files.first().uri in favorites else {
+        val selected = app.selected
+        remember(favorites, selected) { favorites.size >= selected.size && favorites.containsAll(selected) }
+    }
     val normal = if (viewer) Color.White else ink.onSurface
     val accent = if (viewer) Color(0xFFFF8994) else ink.primary
     val background = if (viewer) Color(0xFF1E1E21) else ink.surfaceContainer
     BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-        val expanded = maxWidth >= 600.dp
-        Row(Modifier.widthIn(max = if (expanded) 748.dp else 510.dp).fillMaxWidth()
+        // Reserve enough space for “Unfavorite” even before the heart is tapped.
+        // On phones the sixth slot is contextual. All shortcuts remain in More.
+        val width = minOf(maxWidth, if (maxWidth >= 600.dp) 748.dp else 510.dp)
+        val slot = 56.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val shortcut = width - 6.dp >= slot * 6
+        val expanded = width >= 600.dp && width - 6.dp >= slot * 8
+        Row(Modifier.width(width)
             .background(background, RoundedCornerShape(22.dp))
             .padding(horizontal = 3.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             @Composable
@@ -73,20 +83,22 @@ internal fun ActionStrip(app: Gallery, files: List<Media>, viewer: Boolean) {
                 app.toggleFavorites(if (viewer) setOf(files.first().uri) else app.selected)
                 app.selected = emptySet()
             }
-            if (expanded && files.size == 1) {
+            // Keep Copy in the same slot as a selection grows. A second tap
+            // on its old position must never open Move instead.
+            if (viewer) Tool(Lucide.Info, "Details") { app.show(Panel.Details, files) }
+            if (!viewer || expanded) {
+                Tool(Lucide.Copy, "Copy", description = "Copy to album") { app.show(Panel.Copy, files) }
+            }
+            if (!app.sample && (expanded || (shortcut && files.size > 1))) {
+                Tool(Lucide.FolderInput, "Move", description = "Move to album") { app.show(Panel.Move, files) }
+            }
+            if (shortcut && files.size == 1) {
                 if (files.first().video) {
                     Tool(Lucide.ExternalLink, "Open with") { app.launch(ExternalAction.Open, files) }
                 } else {
                     Tool(Lucide.Crop, "Edit", description = "Edit photo") { app.show(Panel.Edit, files) }
                 }
             }
-            if (!viewer || expanded) {
-                Tool(Lucide.Copy, "Copy", description = "Copy to album") { app.show(Panel.Copy, files) }
-            }
-            if (expanded && !app.sample) {
-                Tool(Lucide.FolderInput, "Move", description = "Move to album") { app.show(Panel.Move, files) }
-            }
-            if (viewer) Tool(Lucide.Info, "Details") { app.show(Panel.Details, files) }
             Tool(Lucide.Trash2, "Delete", accent) { app.show(Panel.Delete, files) }
             Tool(Lucide.Ellipsis, "More", description = "More actions") { app.show(Panel.Actions, files) }
         }
@@ -320,21 +332,28 @@ internal class SelectionReview(val files: List<Media>, favorites: Set<String>) {
         bytes = size
     }
 
+    /** Visit only checked positions, in grid order, even for a sparse restore. */
+    private inline fun BitSet.forEachChecked(visit: (Media) -> Unit) {
+        var i = nextSetBit(0)
+        while (i >= 0) {
+            visit(files[i])
+            i = nextSetBit(i + 1)
+        }
+    }
+
     fun checkedUris(): Set<String> {
         val current = included
         val result = uriSet(current.cardinality())
-        var i = current.nextSetBit(0)
-        while (i >= 0) {
-            result.add(files[i].uri)
-            i = current.nextSetBit(i + 1)
-        }
+        current.forEachChecked { result.add(it.uri) }
         return result
     }
 
     fun confirmed(): List<Media> {
         val current = included
         if (current == all) return files
-        return files.filterIndexedTo(ArrayList(current.cardinality())) { i, _ -> current[i] }
+        val result = ArrayList<Media>(current.cardinality())
+        current.forEachChecked { result.add(it) }
+        return result
     }
 }
 

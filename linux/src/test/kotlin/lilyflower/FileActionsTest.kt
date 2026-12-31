@@ -599,6 +599,33 @@ class FileActionsTest {
         verify(files)
     }
 
+    @Test fun restoringAFewFilesReadsOnlyCheckedRowsInGridOrder() = library { platform, _ ->
+        val sample = platform.samples().first()
+        val reads = mutableListOf<Int>()
+        val files = object : AbstractList<Media>() {
+            override val size = 4097
+            override fun get(index: Int): Media {
+                reads.add(index)
+                return sample.copy(uri = "file:///$index", bytes = index.toLong() + 1)
+            }
+        }
+        val review = SelectionReview(files, emptySet())
+        review.clearAll()
+        val positions = listOf(0, 63, 128, 4096)
+        for (index in positions.reversed()) review.setChecked(index, true)
+        reads.clear()
+        val chosen = review.confirmed()
+        assertEquals(positions, reads)
+        assertEquals(positions.map { "file:///$it" }, chosen.map { it.uri })
+        assertEquals(chosen.sumOf { it.bytes }, review.bytes)
+        reads.clear()
+        review.clearAll()
+        assertTrue(review.confirmed().isEmpty())
+        review.selectAll()
+        assertSame(files, review.confirmed())
+        assertTrue(reads.isEmpty())
+    }
+
     @Test fun deletionReviewTracksBytesAndExclusionsWithoutChangingTheSelection() = library { platform, _ ->
         val files = platform.samples().take(8)
         val favorites = setOf(files[0].uri, files[3].uri, files[6].uri, "other-album")

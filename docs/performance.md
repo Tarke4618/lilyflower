@@ -45,6 +45,8 @@ A separate test compared the range and day controls with the earlier 1.0.1 build
 
 Computing **Selection details** for those files fell from 12.2 ms to 3.3 ms and from 584 KiB to 28 KiB allocated. The new calculation counts folders and finds the first and last dated files in one pass. The fixture included 6,250 videos, 500 folders and some undated files. The counts, duration and date bounds matched. These results use five alternating launches with OpenJDK 17, a 128 MiB heap and the packaged JVM compilation setting. Each launch measured 31 calls after seven warm-ups. The test ran the packaged selection methods and reproduced the earlier inline day and details calculations outside Compose.
 
+Confirmation now reads only the checked rows. With ten checked items spread across 50,000 rows, gathering the files took **0.028 ms**, down from 0.99 ms at `9912ddf`. With just one unchecked row, it took 1.51 ms versus 1.43 ms. Checking every row still reuses the original list without allocating a copy. These are medians using the same five-launch method. They measure the shared selection code on Linux, excluding file operations and Android consent dialogs.
+
 ### Choosing an album
 
 Albums, the sidebar and the Copy and Move dialogs share folder counts and up to three cover references per folder. The first time you pick a destination, Lilyflower sorts the folders by name. It reuses that order until the library changes.
